@@ -209,12 +209,11 @@ class TotalEffect:
 
     def _coarse_findings(self, given: set[str], rough: set[str]) -> Iterator[Finding]:
         for v in self._in_order(rough):
-            without = self.check(given - {v})
-            if finding := next((f for f in without.findings if f.code is Code.OPEN_BACK_DOOR), None):
+            if not self._endpoint_is_latent and (path := self._path_left_open(v, given, given - rough)):
                 message = (
                     f"The model holds {v} only roughly, so differences that it does not record can still confound."
                 )
-                yield Finding(Code.COARSE_INPUT, (v,), message, finding.path)
+                yield Finding(Code.COARSE_INPUT, (v,), message, self._draw(path))
 
     def _shared_cause_path(self, given: set[str]) -> list[str] | None:
         """Find a shortest open path without a collider: up from the treatment, then down to the outcome."""
@@ -267,6 +266,33 @@ class TotalEffect:
             if len(routes) == len(ends):
                 opened[collider] = [*routes[self.treatment], *routes[self.outcome][-2::-1]]
         return opened
+
+    def _path_left_open(self, rough: str, given: set[str], exact: set[str]) -> list[str] | None:
+        """Find an open path that an exact value of `rough` would block.
+
+        A rough value blocks nothing, but it opens a collider as an exact one does. So look for two routes from `rough`,
+        one to each end, that share no variable. At most one can start against an arrow, or `rough` would be a collider.
+
+        Call a variable marked if it is adjusted for or affects one that is. A route can turn upwards only at a marked
+        variable, which is a collider that adjustment opens. Every variable that it reaches going up is marked too, so
+        a step never depends on the one before it.
+        """
+        g, ends = self._back_door, (self.treatment, self.outcome)
+        marked = given.union(*(nx.ancestors(g, v) for v in given))
+        up, both = " ", ""  # No variable has a blank name, so these extra steps are unique.
+        moves: nx.DiGraph[str] = nx.DiGraph([(rough, up), *((end, both) for end in ends)])
+        for name in (n for n in g if n not in ends):
+            if name in marked:
+                start = up if name == rough else name
+                moves.add_edges_from((start, p) for p in g.predecessors(name) if p not in exact)
+            if name not in exact:
+                moves.add_edges_from((name, c) for c in g.successors(name))
+        try:
+            found = [[n for n in r if n not in (up, both)] for r in nx.node_disjoint_paths(moves, rough, both)]
+        except nx.NetworkXNoPath:
+            return None
+        routes = {r[-1]: r for r in found}
+        return [*routes[self.treatment][::-1], *routes[self.outcome][1:]] if len(routes) == len(ends) else None
 
     def _eligible_links(self) -> nx.Graph[str]:
         """Link the relevant variables so that a valid set is one that separates the endpoints.

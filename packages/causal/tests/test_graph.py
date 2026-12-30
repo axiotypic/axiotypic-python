@@ -37,6 +37,12 @@ def test_a_shared_cause_joins_two_variables_once(text):
         read_dagitty("dag { " + text.replace("'", '"') + " }")
 
 
+def test_two_shared_causes_never_become_one():
+    # Both would be called "cause of a and b and c".
+    with pytest.raises(DagittyError, match="two shared causes"):
+        read_dagitty('dag { "a and b" <-> c  a <-> "b and c" }')
+
+
 def test_a_lagged_arrow_from_a_fixed_variable_starts_at_the_second_wave():
     graph = CausalGraph([("ability", "words")], variables=["arm"])
     waves = graph.over_waves(["t1", "t2", "t3"], fixed=["arm", "ability"], lagged=[("arm", "words")], carry_over=False)

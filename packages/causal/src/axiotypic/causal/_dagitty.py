@@ -100,6 +100,8 @@ class _Reader:
             cause = f"cause of {a} and {b}"
             if cause in self.variables:
                 raise self.fault(f"The name {cause!r} is needed for this shared cause.", at)
+            if cause in latent:
+                raise self.fault(f"The name {cause!r} would stand for two shared causes. Rename a variable.", at)
             arrows += [(cause, a), (cause, b)]
             latent.append(cause)
         return DagittyGraph(CausalGraph(arrows, variables=self.variables, latent=latent), **roles)

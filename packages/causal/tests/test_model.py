@@ -62,6 +62,31 @@ def test_a_coarse_input_that_the_question_does_not_need_is_not_mentioned():
     assert effect.check_model(["t", "w"], coarse=["w"]).findings == ()
 
 
+def test_coarse_inputs_on_the_same_path_do_not_hide_each_other():
+    effect = CausalGraph.from_dagitty("dag { c1 -> {t c2} c2 -> y t -> y }").total_effect("t", "y")
+    check = effect.check_model(["t", "c1", "c2"], coarse=["c1", "c2"])
+    assert check.passed
+    assert [(f.variables, f.path) for f in check.findings] == [
+        (("c1",), "t <- c1 -> c2 -> y"),
+        (("c2",), "t <- c1 -> c2 -> y"),
+    ]
+    # An exact value of either blocks the path.
+    assert effect.check_model(["t", "c1", "c2"], coarse=["c2"]).findings == ()
+
+
+def test_a_coarse_input_can_fail_to_block_a_path_that_adjustment_opened():
+    effect = CausalGraph.from_dagitty("dag { t -> y a -> {t c} b -> {c y} c -> d }").total_effect("t", "y")
+    (finding,) = effect.check_model(["t", "a", "d"], coarse=["a"]).findings
+    assert (finding.code, finding.variables) == (Code.COARSE_INPUT, ("a",))
+    assert finding.path == "t <- a -> c <- b -> y"
+    assert effect.check_model(["t", "a", "b", "d"], coarse=["a"]).findings == ()
+
+
+def test_a_coarse_input_is_not_blamed_for_a_variable_that_the_model_lacks():
+    effect = CausalGraph.from_dagitty("dag { w -> {t y} t -> y v -> y }").total_effect("t", "y")
+    assert effect.check_model(["t", "v"], coarse=["v"]).codes == {Code.OPEN_BACK_DOOR}
+
+
 @pytest.mark.parametrize("option", ["coarse", "other"])
 def test_options_name_inputs_of_the_model(effect, option):
     with pytest.raises(ValueError, match="not an input"):

@@ -42,6 +42,33 @@ def test_findings_match_the_listed_paths(seed):
                     assert finding.path.replace("-> ", "").replace("<- ", "") in drawn
 
 
+@pytest.mark.parametrize("seed", range(60))
+def test_coarse_findings_match_the_listed_paths(seed):
+    pick = random.Random(2000 + seed)
+    names = [f"v{i}" for i in range(6)]
+    g = nx.DiGraph((a, b) for a, b in combinations(names, 2) if pick.random() < 0.5)
+    g.add_nodes_from(names)
+    t, y, *rest = pick.sample(names, len(names))
+    effect = CausalGraph.from_networkx(g).total_effect(t, y)
+    # Leave out the first arrow of each causal path, so that every path left can confound.
+    g.remove_edges_from([(t, c) for c in list(g[t]) if c == y or nx.has_path(g, c, y)])
+    for given in (set(c) for n in range(1, 5) for c in combinations(rest, n)):
+        for rough in (set(c) for n in range(1, len(given) + 1) for c in combinations(sorted(given), n)):
+            # A rough value blocks nothing, but it opens a collider as an exact one does.
+            read = nx.DiGraph(g)
+            read.add_edges_from((v, f"{v} read") for v in rough)
+            seen = {f"{v} read" if v in rough else v for v in given}
+            left = {}
+            for path, _, colliders in open_paths(read, t, y, seen):
+                for v in rough & set(path) - colliders:
+                    left.setdefault(v, set()).add(" ".join(path))
+            found = effect.check_model([t, *given], coarse=rough).findings
+            drawn = {f.variables[0]: f.path for f in found if f.code is Code.COARSE_INPUT}
+            assert drawn.keys() == left.keys()
+            for v, path in drawn.items():
+                assert path.replace("-> ", "").replace("<- ", "") in left[v]
+
+
 @pytest.mark.parametrize("seed", range(40))
 def test_minimal_sets_match_a_full_search(seed):
     pick = random.Random(1000 + seed)
