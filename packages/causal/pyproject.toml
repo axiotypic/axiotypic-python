@@ -1,0 +1,33 @@
+[project]
+name = "axiotypic-causal"
+version = "0.1.0"
+description = "Check a model against a causal graph before fitting it"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Axiotypic" }]
+requires-python = ">=3.13"
+keywords = ["causal inference", "DAG", "adjustment", "confounding", "PyMC"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Science/Research",
+    "Programming Language :: Python :: 3",
+    "Topic :: Scientific/Engineering",
+    "Typing :: Typed",
+]
+dependencies = ["networkx>=3.4"]
+
+[project.optional-dependencies]
+pymc = ["pymc>=6"]
+
+[project.urls]
+Repository = "https://github.com/axiotypic/axiotypic-python"
+Issues = "https://github.com/axiotypic/axiotypic-python/issues"
+
+[build-system]
+requires = ["uv_build>=0.14.0,<0.15"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+# axiotypic is a namespace that every Axiotypic package shares, so it has no __init__.py of its own.
+module-name = "axiotypic.causal"

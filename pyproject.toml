@@ -1,0 +1,69 @@
+# The workspace. Each package has its own pyproject.toml in packages/.
+[project]
+name = "axiotypic-python"
+version = "0"
+requires-python = ">=3.13"
+
+[tool.uv]
+package = false
+default-groups = ["dev"]
+
+[tool.uv.workspace]
+members = ["packages/*"]
+
+[tool.uv.sources]
+axiotypic-causal = { workspace = true }
+
+[dependency-groups]
+dev = [
+    "axiotypic-causal",
+    "mypy>=2.5",
+    "pytest>=9.2",
+    "ruff>=0.17.8",
+    "types-networkx",
+]
+# PyMC takes longer to install and supports a new Python later, so only one CI job has it.
+pymc = ["axiotypic-causal[pymc]"]
+
+[tool.ruff]
+extend = "ruff-base.toml"
+target-version = "py313"
+
+[tool.ruff.lint]
+extend-select = ["ANN", "D", "PT", "RUF", "SIM"]
+ignore = [
+    "D105", # A special method such as __repr__ does what its name says.
+    "D107", # The docstring of a class covers __init__.
+    "D203", # Conflicts with D211.
+    "D213", # Conflicts with D212.
+]
+
+[tool.ruff.lint.per-file-ignores]
+"**/tests/**" = ["ANN", "D"]
+"eng/**" = ["D"]
+
+[tool.mypy]
+strict = true
+namespace_packages = true
+explicit_package_bases = true
+mypy_path = "$MYPY_CONFIG_FILE_DIR/packages/causal/src"
+files = ["packages/causal/src", "eng"]
+
+# These have no complete type hints.
+[[tool.mypy.overrides]]
+module = "pymc.*"
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+module = "axiotypic.causal.pymc"
+disallow_untyped_calls = false
+
+[tool.pytest]
+strict = true
+addopts = ["--import-mode=importlib"]
+filterwarnings = [
+    "error",
+    # numba, which PyMC uses, still calls a NumPy feature that will go.
+    "ignore:The 'generic' unit for NumPy timedelta:DeprecationWarning",
+]
+testpaths = ["packages"]

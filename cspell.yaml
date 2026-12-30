@@ -1,0 +1,62 @@
+# Spelling. Run `pnpm lint:spelling`. Add a correct word that the dictionaries lack to `words`, in alphabetical order.
+version: '0.2'
+language: en-US
+import:
+  - cspell-words.yaml
+enableGlobDot: true
+useGitignore: true
+ignorePaths:
+  - .git
+  # Written by a tool
+  - pnpm-lock.yaml
+  - uv.lock
+  - test-data
+  # Copied from axiotypic/standards
+  - .agents
+  - .claude
+  - .editorconfig
+  - .github/ISSUE_TEMPLATE
+  - .github/pull_request_template.md
+  - cspell-words.yaml
+  - docs/agents
+  - ruff-base.toml
+# Names that have capitals inside them, which cspell splits into words
+ignoreRegExpList:
+  - /DAGitty|ArviZ/g
+overrides:
+  - filename: AGENTS.md
+    ignoreRegExpList:
+      # The block copied from axiotypic/standards
+      - /<!-- BEGIN [\s\S]*<!-- END /g
+words:
+  - addopts
+  - axiotypic
+  - capsys
+  - covariate
+  - dagitty
+  - filterwarnings
+  - fixturenames
+  - frankbuckley
+  - frozenset
+  - Henckel
+  - Liang
+  - Maathuis
+  - metafunc
+  - mypy
+  - networkx
+  - numba
+  - Perković
+  - pycache
+  - pymc
+  - pyproject
+  - pytensor
+  - pytest
+  - sharedvalue
+  - repr
+  - Shen
+  - Shpitser
+  - testpaths
+  - timedelta
+  - Vander
+  - venv
+  - Weele

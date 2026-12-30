@@ -1,0 +1,15 @@
+{
+  "skillPrefix": "axiotypic-",
+  "tiers": {
+    "shared": {
+      "files": [
+        ".editorconfig",
+        ".github/ISSUE_TEMPLATE/",
+        ".github/pull_request_template.md",
+        ".markdownlint-base.yaml",
+        "cspell-words.yaml",
+        "ruff-base.toml"
+      ]
+    }
+  }
+}

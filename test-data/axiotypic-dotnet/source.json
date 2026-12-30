@@ -1,0 +1,8 @@
+{
+  "repository": "axiotypic/axiotypic-dotnet",
+  "commit": "d778834320631810c06bf437c9437cfb87aed35e0201185fd4fd3ddbd414072a",
+  "files": [
+    "causal/test/Axiotypic.Causal.Tests/ReferenceValues/graphs.json",
+    "causal/test/Axiotypic.Causal.Tests/ReferenceValues/dagitty.json"
+  ]
+}
