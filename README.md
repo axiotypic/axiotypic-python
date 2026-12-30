@@ -6,7 +6,7 @@ give the same results.
 
 | Package | What it does |
 | --- | --- |
-| [`axiotypic-bayesian`](packages/bayesian/README.md) | Opens a Bayesian fit from .NET in ArviZ, and writes it as netCDF |
+| [`axiotypic-bayesian`](packages/bayesian/README.md) | Opens a Bayesian fit from .NET in ArviZ, and scores how well a model predicts a new child or group |
 | [`axiotypic-causal`](packages/causal/README.md) | Checks a model against a causal graph before you fit it, and says what is wrong |
 
 The packages have not reached version 1.0.0, so a new release can change an API.
