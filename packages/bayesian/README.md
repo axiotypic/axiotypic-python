@@ -1,9 +1,13 @@
 # axiotypic-bayesian
 
-Open a Bayesian fit from .NET in [ArviZ](https://python.arviz.org/). `Axiotypic.Statistics.Bayesian` saves its draws to
-a file, and this package reads that file as the
-[DataTree](https://docs.xarray.dev/en/stable/generated/xarray.DataTree.html) that ArviZ uses. It can also write the tree
-as netCDF, for other tools.
+This package does two things for a Bayesian analysis with [ArviZ](https://python.arviz.org/):
+
+- It opens a fit from .NET. `Axiotypic.Statistics.Bayesian` saves its draws to a file, and this package reads that file
+  as the [DataTree](https://docs.xarray.dev/en/stable/generated/xarray.DataTree.html) that ArviZ uses. It can also write
+  the tree as netCDF, for other tools.
+- It [scores a new child or group](#score-a-new-child-or-group) for a fit from PyMC, Stan or any other sampler.
+
+## Open a fit from .NET
 
 ```python
 import arviz as az
@@ -60,14 +64,85 @@ print(az.compare({"pooled": pooled, "regression": regression}, var_name="y"))
 `var_name` chooses the response. Check that both fits use the same responses in the same order, because saved draws cannot
 show it. Look at the estimates of Pareto k before you rely on a score.
 
+## Score a new child or group
+
+Leaving out one row predicts another row of a group that the model already knows. To score a prediction for a group that
+it has never seen, such as a new child or school, average over the effects that a new group could have. At each draw,
+`new_group_log_likelihood` multiplies the likelihoods of all rows of a group at one value of its effects. It then averages
+those products over the normal distribution of the effects.
+
+This example has one row for each of eight schools, and an effect for each school with the standard deviation `tau`:
+
+```python
+import numpy as np
+from axiotypic.bayesian import new_group_log_likelihood
+
+schools = az.load_arviz_data("centered_eight")
+
+
+def log_likelihood(effect, *, y, mean, error):
+    return -0.5 * np.log(2 * np.pi) - np.log(error) - 0.5 * ((y - mean - effect) / error) ** 2
+
+
+scores = new_group_log_likelihood(
+    log_likelihood,
+    groups=schools["observed_data/school"],
+    scales=[schools["posterior/tau"]],
+    inputs={
+        "y": schools["observed_data/obs"],
+        "mean": schools["posterior/mu"],
+        "error": schools["constant_data/sigma"],
+    },
+)
+schools["log_likelihood/new_school"] = scores
+print(az.loo(schools, var_name="new_school"))
+```
+
+The function gives the log likelihood of one row, with all constants. It gets the effect first, then the inputs by name.
+Each is an array with one value for each of many rows and draws, so use functions that work on whole arrays. An input can
+have one value for each row, for each draw or for both. The scores keep the chain and draw labels of the arrays from the
+fit, so you can add them to a fit that you thinned.
+
+If each child has a level and a slope, the function takes both effects, and `scales` has two standard deviations. Add
+`correlation` if the model has one. PyMC can make the function:
+
+```python
+import pymc as pm
+import pytensor
+import pytensor.tensor as pt
+
+level, slope, y, age, mean, precision = pt.dvectors("level", "slope", "y", "age", "mean", "precision")
+p = pm.math.sigmoid(mean + level + slope * age)
+words = pm.BetaBinomial.dist(alpha=p * precision, beta=(1 - p) * precision, n=20)
+log_likelihood = pytensor.function([level, slope, y, age, mean, precision], pm.logp(words, y))
+```
+
+To check that you wrote the same likelihood as the model, call the function with the fitted effects. Compare the result
+with the log likelihoods that PyMC calculates.
+
+- **Which effects it accepts.** One or two normal effects with mean zero, which no other group shares. If the effects have
+  a mean, add it inside the function. For three or more effects, refit the model without each group or fold.
+- **Accuracy.** The average is a sum over evenly spaced points around the peak. The number of points grows until that
+  changes the logarithm by no more than 1e-6, and a shifted set of points agrees. If it does not settle, the call
+  raises an `ArithmeticError` and returns nothing. A likelihood with a jump does this, and so does one with a very narrow
+  peak on top of a wide one.
+- **Its limit.** It looks for one peak, so it can miss a second one that is far away.
+- **Time.** At each draw, it calculates each row about 60 times for one effect and about 1,100 times for two. A
+  beta-binomial model with 100 rows and 1,000 draws took about 1 second for one effect and 15 for two, on one processor
+  core. To save time, score every fifth draw, for example.
+- **Fits from .NET.** A saved file does not have the likelihood. Average
+  [in .NET](https://github.com/axiotypic/axiotypic-dotnet/blob/main/bayesian/Held-out-data.md#score-an-entire-new-group)
+  before you save the fit, or write the function here.
+
+An average over a few simulated effects can be far too low, because it can miss the values that fit a group well. That
+can also cause high estimates of Pareto k.
+
 ## Compare predictions with observations
 
 The file has no predictions and no observed responses. Pass them to `read_draws` with the names of the responses. This
 example simulates new observations for a model with an intercept and a standard deviation of 1:
 
 ```python
-import numpy as np
-
 y = np.array([0.5, 1.5, 1.0])
 mean = pooled["posterior/mean"].values
 predicted = np.random.default_rng(7).normal(mean[..., None], 1, size=(*mean.shape, len(y)))
