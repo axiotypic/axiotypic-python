@@ -1,7 +1,21 @@
 {
   "repository": "axiotypic/axiotypic-dotnet",
-  "commit": "d778834320631810c06bf437c9437cfb87aed35e0201185fd4fd3ddbd414072a",
+  "commit": "6c19f6ae0b73c8425dead4bbb512edc9bf7e31c2c9ccba2934a1f3aab06648b7",
   "files": [
+    "bayesian/arviz-export/tests/files/expected.json",
+    "bayesian/arviz-export/tests/files/bounded.axiotypic",
+    "bayesian/arviz-export/tests/files/counts.axiotypic",
+    "bayesian/arviz-export/tests/files/curve.axiotypic",
+    "bayesian/arviz-export/tests/files/dimensions.axiotypic",
+    "bayesian/arviz-export/tests/files/divergent.axiotypic",
+    "bayesian/arviz-export/tests/files/hierarchical.axiotypic",
+    "bayesian/arviz-export/tests/files/moved.axiotypic",
+    "bayesian/arviz-export/tests/files/pooled.axiotypic",
+    "bayesian/arviz-export/tests/files/prior.axiotypic",
+    "bayesian/arviz-export/tests/files/resampled.axiotypic",
+    "bayesian/arviz-export/tests/files/scored.axiotypic",
+    "bayesian/arviz-export/tests/files/tuned.axiotypic",
+    "bayesian/arviz-export/tests/files/weighted.axiotypic",
     "causal/test/Axiotypic.Causal.Tests/ReferenceValues/graphs.json",
     "causal/test/Axiotypic.Causal.Tests/ReferenceValues/dagitty.json"
   ]

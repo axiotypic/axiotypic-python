@@ -45,9 +45,9 @@ This installs Python and everything else the first time. CI also runs these:
 
 ## Test data from .NET
 
-`test-data/axiotypic-dotnet` holds files from axiotypic-dotnet, and `source.json` names them and the commit. Both
-repositories test them. To change a case, change it there first. After it merges, copy the files from a checkout of that
-repository:
+`test-data/axiotypic-dotnet` holds files from axiotypic-dotnet, in a folder for each family there. `source.json` names
+them and the commit. Both repositories test them. To change a case, change it there first. After it merges, copy the
+files from a checkout of that repository:
 
 ```shell
 uv run eng/copy_test_data.py ../axiotypic-dotnet origin/main
@@ -58,8 +58,8 @@ uv run eng/copy_test_data.py ../axiotypic-dotnet origin/main
 1. Copy `pyproject.toml` and `LICENSE` from `packages/causal` to a new folder in `packages`, and change the names. Put the
    code in `src/axiotypic/<name>`, with an empty `py.typed`. Do not add `src/axiotypic/__init__.py`, because every package
    shares that namespace.
-2. Add the package to `dev` and `tool.uv.sources` in the root `pyproject.toml`, to `mypy_path`, and to the table in
-   [README.md](README.md).
+2. Add the package to `dev`, `tool.uv.sources`, `mypy_path` and mypy's `files` in the root `pyproject.toml`, and to the
+   table in [README.md](README.md).
 3. Write its `README.md`, then run `uv lock`.
 
 Every package shares one version, which follows [Semantic Versioning](https://semver.org). Before 1.0.0, a breaking change

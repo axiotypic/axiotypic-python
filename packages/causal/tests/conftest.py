@@ -4,7 +4,7 @@ from pathlib import Path
 import pytest
 from axiotypic.causal import CausalGraph
 
-DATA = Path(__file__).parents[3] / "test-data" / "axiotypic-dotnet"
+DATA = Path(__file__).parents[3] / "test-data" / "axiotypic-dotnet" / "causal"
 
 
 def pytest_generate_tests(metafunc):

@@ -12,10 +12,14 @@ default-groups = ["dev"]
 members = ["packages/*"]
 
 [tool.uv.sources]
+axiotypic-bayesian = { workspace = true }
 axiotypic-causal = { workspace = true }
 
 [dependency-groups]
 dev = [
+    "axiotypic-bayesian[arviz]",
+    # h5py has no wheels for Python 3.15 yet.
+    "axiotypic-bayesian[netcdf]; python_version < '3.15'",
     "axiotypic-causal",
     "mypy>=2.5",
     "pytest>=9.2",
@@ -46,8 +50,8 @@ ignore = [
 strict = true
 namespace_packages = true
 explicit_package_bases = true
-mypy_path = "$MYPY_CONFIG_FILE_DIR/packages/causal/src"
-files = ["packages/causal/src", "eng"]
+mypy_path = "$MYPY_CONFIG_FILE_DIR/packages/bayesian/src:$MYPY_CONFIG_FILE_DIR/packages/causal/src"
+files = ["packages/bayesian/src", "packages/causal/src", "eng"]
 
 # These have no complete type hints.
 [[tool.mypy.overrides]]
@@ -61,6 +65,8 @@ disallow_untyped_calls = false
 [tool.pytest]
 strict = true
 addopts = ["--import-mode=importlib"]
+# Helpers that tests import by name, so each name must be unique in the workspace.
+pythonpath = ["packages/bayesian/tests"]
 filterwarnings = [
     "error",
     # numba, which PyMC uses, still calls a NumPy feature that will go.
