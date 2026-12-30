@@ -30,33 +30,65 @@ overrides:
       - /<!-- BEGIN [\s\S]*<!-- END /g
 words:
   - addopts
+  - allclose
+  - arange
+  - arviz
+  - ascontiguousarray
+  - autocorrelations
   - axiotypic
+  - backslashreplace
+  - bfmi
   - capsys
   - covariate
   - dagitty
+  - datatree
+  - ddof
+  - ebfmi
+  - ecdf
+  - elpd
   - filterwarnings
+  - finfo
   - fixturenames
   - frankbuckley
+  - frombuffer
   - frozenset
+  - fstat
   - Henckel
+  - iinfo
+  - keepdims
   - Liang
   - Maathuis
+  - matern
+  - matplotlib
+  - MCMC
+  - mcse
   - metafunc
   - mypy
   - networkx
+  - newbyteorder
   - numba
+  - numpy
   - Perković
+  - pointwise
   - pycache
   - pymc
   - pyproject
   - pytensor
   - pytest
-  - sharedvalue
+  - pytestmark
+  - pythonpath
+  - rankdata
   - repr
+  - rhat
+  - rtol
+  - sharedvalue
   - Shen
   - Shpitser
   - testpaths
   - timedelta
+  - tobytes
+  - unsmoothed
   - Vander
   - venv
   - Weele
+  - xarray

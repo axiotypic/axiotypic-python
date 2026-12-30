@@ -1,5 +1,7 @@
 """Copy the test data named in a source.json from a checkout of the repository that owns it.
 
+A file goes in a folder with the name of its family, the first part of its path there.
+
 Usage: uv run eng/copy_test_data.py ../axiotypic-dotnet origin/main
 """
 
@@ -18,7 +20,9 @@ def main(checkout: str, ref: str) -> None:
     source = json.loads((folder / "source.json").read_text(encoding="utf-8"))
     source["commit"] = git("rev-parse", "--verify", f"{ref}^{{commit}}").decode().strip()
     for path in source["files"]:
-        (folder / Path(path).name).write_bytes(git("show", f"{source['commit']}:{path}"))
+        copy = folder / path.split("/")[0] / Path(path).name
+        copy.parent.mkdir(exist_ok=True)
+        copy.write_bytes(git("show", f"{source['commit']}:{path}"))
     text = json.dumps(source, indent=2) + "\n"
     (folder / "source.json").write_text(text, encoding="utf-8", newline="\n")
 
