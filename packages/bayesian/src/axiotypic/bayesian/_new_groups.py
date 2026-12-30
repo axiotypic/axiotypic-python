@@ -19,8 +19,17 @@ TOLERANCE = 1e-6
 # normal curve, this grid already gives a relative error of about 1e-8.
 FIRST_STEP = 1.0
 
-# Leave out points where the function is below exp(-23), or 1e-10, of its peak.
+# Before a sum counts as settled, compare it with one over a grid that is shifted by these shares of a step. If one grid
+# holds the points of the other, both can miss a ripple that fits their steps. These shares are irrational, so a ripple
+# cannot fit both grids. They come from the golden ratio, and from its relative for two directions.
+SHIFTS = {1: np.array([0.6180339887]), 2: np.array([0.7548776662, 0.5698402910])}
+
+# Leave out points where the function is below exp(-23), or 1e-10, of its peak. For a narrow peak, leave out fewer, so
+# that the logarithm changes by no more than LEFT_OUT.
 NEGLIGIBLE = 23
+LEFT_OUT = TOLERANCE / 10
+# How far from the average a standard normal value can be. Values further away have a probability of about 1e-15.
+FARTHEST = 8
 
 # The most points for one group at one draw.
 MAX_POINTS = 50_000
@@ -61,7 +70,11 @@ def new_group_log_likelihood(
     leave out a whole group at a time.
 
     The average is a sum over evenly spaced points around the peak of each group. The number of points grows until that
-    changes the logarithm by no more than 1e-6. The search finds one peak, so it can miss another one that is far away.
+    changes the logarithm by no more than 1e-6, and a shifted set of points agrees. The search finds one peak, so it can
+    miss another one that is far away.
+
+    A DataArray with the dimensions `chain` and `draw` can have them in any order. The result keeps their labels, so it
+    fits the draws that it came from.
 
     Args:
         log_likelihood: A function that returns the log likelihood of a row, with all constants. Its first arguments are
@@ -79,11 +92,15 @@ def new_group_log_likelihood(
         their first rows.
 
     Raises:
-        ArithmeticError: If an average does not settle. The likelihood can have a jump, or be impossible to calculate at
-            values that a new group could have.
+        ArithmeticError: If an average does not settle. The likelihood can have a jump, have a narrow peak on top of a
+            much wider one, or be impossible to calculate at values that a new group could have.
 
     """
     keys, members = _members(groups)
+    labels: dict[str, npt.NDArray[Any]] = {}
+    scales = [_draws_first(f"scales[{position}]", scale, labels) for position, scale in enumerate(scales)]
+    correlation = None if correlation is None else _draws_first("correlation", correlation, labels)
+    inputs = {name: _draws_first(f"The input {name!r}", value, labels) for name, value in inputs.items()}
     factor = _factor(scales, correlation)
     chains, draws = factor.shape[:2]
     columns = {name: _column(name, value, (chains, draws, sum(map(len, members)))) for name, value in inputs.items()}
@@ -102,9 +119,10 @@ def new_group_log_likelihood(
             # The key of a group can identify a person, so give its position.
             raise ArithmeticError(
                 f"The average for the group at position {position} did not settle at chain {chain}, draw {draw}. The "
-                "likelihood can have a jump, or be impossible to calculate at values that a new group could have."
+                "likelihood can have a jump, have a narrow peak on top of a much wider one, or be impossible to "
+                "calculate at values that a new group could have."
             ) from None
-    coordinates = {"chain": np.arange(chains), "draw": np.arange(draws), "group": keys}
+    coordinates = {"chain": np.arange(chains), "draw": np.arange(draws), **labels, "group": keys}
     return xr.DataArray(result.reshape(chains, draws, -1), coordinates, ("chain", "draw", "group"))
 
 
@@ -121,6 +139,18 @@ def _members(groups: npt.ArrayLike) -> tuple[npt.NDArray[Any], list[Positions]]:
         members.setdefault(key, []).append(row)
     rows = [np.array(positions) for positions in members.values()]
     return column[[positions[0] for positions in rows]], rows
+
+
+def _draws_first(what: str, value: npt.ArrayLike, labels: dict[str, npt.NDArray[Any]]) -> npt.ArrayLike:
+    """Put the chains and draws of a labeled array first. Add their labels, or check them against earlier ones."""
+    if not isinstance(value, xr.DataArray) or not {"chain", "draw"} <= set(value.dims):
+        return value
+    for name in ("chain", "draw"):
+        if name in value.coords:
+            own = value[name].values
+            if not np.array_equal(labels.setdefault(name, own), own):
+                raise ValueError(f"{what} has other {name} labels than the arrays before it. Select the same draws.")
+    return value.transpose("chain", "draw", ...)
 
 
 def _factor(scales: Sequence[npt.ArrayLike], correlation: npt.ArrayLike | None) -> Values:
@@ -301,6 +331,13 @@ class _Average:
         # How far apart the points of the first grid are.
         first = 1 << MAX_HALVINGS
         reference = peaks.copy()
+        # How much a unit cube of these directions holds, in the independent standard normal values.
+        volume = np.linalg.slogdet(self._axes)[1]
+        # Leave out points that are this far below the peak. A function with one peak is no higher beyond them. So what
+        # is left out is no more than their height, times the size of the region that a new group could be in. A narrow
+        # peak holds little itself, so a low and wide part can matter as much.
+        width = 2 * (FARTHEST + np.linalg.norm(self._centers, axis=1))
+        negligible = np.maximum(size * np.log(width / math.sqrt(2 * math.pi)) - volume - math.log(LEFT_OUT), NEGLIGIBLE)
         total = np.zeros(count)
         used = np.zeros(count, dtype=np.intp)
 
@@ -310,18 +347,27 @@ class _Average:
             if over.any():
                 raise _UnsettledError(int(np.argmax(over)))
 
-        def add(points: Positions) -> npt.NDArray[np.bool_]:
-            """Add the values at some points to the totals, and return which points matter."""
+        def scored(points: Positions, shift: Values | float = 0.0) -> tuple[Positions, Values]:
+            """Return the draw and the score of each point."""
             draws = points >> POSITION_BITS
             np.add(used, np.bincount(draws, minlength=count), out=used)
             positions = (points[:, None] >> shifts & ((1 << bits) - 1)) - middle
-            scores = self._score(draws, positions * (FIRST_STEP / first))
+            scores = self._score(draws, positions * (FIRST_STEP / first) + shift)
             if (invalid := np.isnan(scores)).any():
                 raise _UnsettledError(int(draws[invalid][0]))
-            np.maximum.at(peaks, draws, scores)
+            return draws, scores
+
+        def summed(draws: Positions, scores: Values) -> Values:
             with np.errstate(over="ignore"):
-                np.add(total, np.bincount(draws, np.exp(scores - reference[draws]), minlength=count), out=total)
-            matters: npt.NDArray[np.bool_] = scores > peaks[draws] - NEGLIGIBLE
+                sums: Values = np.bincount(draws, np.exp(scores - reference[draws]), minlength=count)
+            return sums
+
+        def add(points: Positions) -> npt.NDArray[np.bool_]:
+            """Add the values at some points to the totals, and return which points matter."""
+            draws, scores = scored(points)
+            np.maximum.at(peaks, draws, scores)
+            np.add(total, summed(draws, scores), out=total)
+            matters: npt.NDArray[np.bool_] = scores > (peaks - negligible)[draws]
             return matters
 
         # Spread from the center over the first grid, until every point at the edge is negligible.
@@ -343,6 +389,7 @@ class _Average:
             raise _UnsettledError(int(edge[0] >> POSITION_BITS))
 
         points = np.concatenate(inside)
+        grids = [points]
         result = np.empty(count)
         unsettled = np.ones(count, dtype=bool)
         with np.errstate(divide="ignore", invalid="ignore"):
@@ -357,17 +404,28 @@ class _Average:
                 check(points)
                 new = _distinct(points[:, None] + (moves * (first >> (halvings + 1)) << shifts).sum(axis=1))
                 points = np.concatenate([points, new[add(new)]])
+                grids.append(points)
                 sums.append(np.log(total / 2 ** (doubling + 1)))
                 if len(sums) <= size:
                     continue
                 # Compare with the grids up to the one that has steps twice as long in every direction. The changes are
                 # about the errors of those grids, so they are a cautious limit for the last one.
                 changes = np.max([np.abs(sums[-1] - coarser) for coarser in sums[-size - 1 : -1]], axis=0)
-                result[unsettled] = sums[-1][unsettled]
-                unsettled &= ~(changes <= TOLERANCE)
+                settled = unsettled & (changes <= TOLERANCE)
+                if not settled.any():
+                    continue
+                # Shift the grid that has steps twice as long. It has the fewest points, and it already gave this sum.
+                level = doubling + 1 - size
+                coarse = grids[level][settled[grids[level] >> POSITION_BITS]]
+                check(coarse)
+                shifted = np.log(summed(*scored(coarse, SHIFTS[size] * FIRST_STEP / 2 ** (level // size))) / 2**level)
+                settled &= np.abs(sums[-1] - shifted) <= TOLERANCE
+                result[settled] = sums[-1][settled]
+                unsettled &= ~settled
                 if not unsettled.any():
-                    area = np.linalg.slogdet(self._axes)[1]
-                    averages: Values = reference + result + area + size * math.log(FIRST_STEP / math.sqrt(2 * math.pi))
+                    averages: Values = (
+                        reference + result + volume + size * math.log(FIRST_STEP / math.sqrt(2 * math.pi))
+                    )
                     return averages
         raise _UnsettledError(int(np.argmax(unsettled)))
 

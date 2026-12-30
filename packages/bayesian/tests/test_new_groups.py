@@ -144,6 +144,112 @@ def test_corners_and_long_tails_settle():
     assert np.allclose(scores[0, 0], exact, rtol=0, atol=1e-8)
 
 
+def narrow_on_wide(effects, narrow):
+    """An equal mixture of a narrow and a wide normal curve, both centered on the effects."""
+    curves = [sum(stats.norm.logpdf(effect, 0, scale) for effect in effects) for scale in (narrow, 1)]
+    return np.logaddexp(*curves) - np.log(2)
+
+
+@pytest.mark.parametrize("narrow", [0.1, 0.01])
+def test_a_narrow_peak_on_a_wide_one_has_an_exact_answer(narrow):
+    score = new_group_log_likelihood(lambda effect, *, y: narrow_on_wide([effect], narrow), [1], [[[1.0]]], {"y": 0})
+    exact = np.log(stats.norm.pdf(0, 0, np.hypot(1, [narrow, 1])).mean())
+    assert score.item() == pytest.approx(exact, rel=0, abs=1e-8)
+
+
+@pytest.mark.parametrize("narrow", [1e-6, 1e-11, 1e-14])
+@pytest.mark.parametrize("size", [1, 2])
+def test_a_peak_too_narrow_for_the_wide_one_below_it_is_an_error(narrow, size, monkeypatch):
+    """The wide curve is far below the peak but holds as much, so leaving it out would give a wrong score."""
+    monkeypatch.setattr(_new_groups, "MAX_POINTS", 2000)
+    with pytest.raises(ArithmeticError, match="a narrow peak on top of a much wider one"):
+        new_group_log_likelihood(lambda *effects, y: narrow_on_wide(effects, narrow), [1], [[[1.0]]] * size, {"y": 0})
+
+
+def ripple(effect, waves):
+    return 0.005 * (np.cos(2 * np.pi * waves * effect) - 1)
+
+
+def score_with_ripple(direction, waves):
+    def function(*effects, y):
+        return ripple(sum(share * effect for share, effect in zip(direction, effects, strict=True)), waves)
+
+    return new_group_log_likelihood(function, [1], [[[1.0]]] * len(direction), {"y": 0}).item()
+
+
+@pytest.mark.parametrize(
+    ("direction", "waves"),
+    [([1], 1), ([1], 2), ([1], 4), ([1], 8), ([1, 0], 1), ([1, 0], 2), ([0, 1], 2), ([1, 1], 2), ([1, -1], 2)],
+)
+def test_a_ripple_that_fits_the_steps_is_not_missed(direction, waves):
+    """With two waves, the ripple is zero at every whole and half step. The function still has one peak."""
+    grid, step = np.linspace(-9, 9, 100_001, retstep=True)
+    exact = special.logsumexp(ripple(np.linalg.norm(direction) * grid, waves) + stats.norm.logpdf(grid), b=step)
+    assert score_with_ripple(direction, waves) == pytest.approx(exact, rel=0, abs=1e-7)
+
+
+def test_a_ripple_that_needs_too_many_points_is_an_error():
+    with pytest.raises(ArithmeticError, match="did not settle"):
+        score_with_ripple([1, 0], 4)
+
+
+def test_scores_keep_the_labels_of_the_draws():
+    """After thinning, xarray would otherwise match draw 1 of the scores with nothing, and draw 5 of the fit too."""
+    rng = np.random.default_rng(8)
+    every = {"chain": [0, 1], "draw": np.arange(11)}
+    fit = xr.Dataset({"mean": (("chain", "draw"), draws(rng, -1, 1).repeat(3, axis=1)[:, :11])}, every)
+    fit["scale"] = np.exp(fit["mean"])
+    tree = xr.DataTree.from_dict({"posterior": fit, "log_likelihood": fit[["mean"]].rename(mean="rows")})
+    tree = tree.isel(draw=slice(None, None, 5))
+    mean, scale = tree["posterior/mean"], tree["posterior/scale"]
+
+    def scores(mean, scale):
+        inputs = {"y": [0.1, 0.7, 0.4], "x": 0, "mean": mean, "noise": 1.0}
+        return new_group_log_likelihood(lambda level, **rest: normal(level, 0, **rest), [1, 1, 2], [scale], inputs)
+
+    found = scores(mean, scale)
+    assert found["draw"].values.tolist() == [0, 5, 10]
+    tree["log_likelihood/groups"] = found
+    assert np.array_equal(tree["log_likelihood/groups"], scores(mean.values, scale.values))
+    # Labels on only one of the arrays are enough.
+    assert scores(mean.values, scale)["draw"].values.tolist() == [0, 5, 10]
+    assert scores(mean, scale.values)["draw"].values.tolist() == [0, 5, 10]
+
+
+def test_labeled_arrays_can_have_draws_before_chains():
+    # With as many chains as draws, the shape cannot show the order.
+    rng = np.random.default_rng(9)
+    names = ("chain", "draw")
+    mean, scale, rho = (xr.DataArray(rng.uniform(0.2, 0.8, (3, 3)), dims=names) for _ in range(3))
+    shift = xr.DataArray(rng.normal(size=(3, 3, 4)), dims=(*names, "row"))
+
+    def scores(change):
+        inputs = {"y": np.arange(4.0), "x": [1, 2, 1, 2], "mean": change(mean), "noise": 1.0, "shift": change(shift)}
+        return new_group_log_likelihood(
+            lambda level, slope, *, shift, **rest: normal(level + shift, slope, **rest),
+            [1, 1, 2, 2],
+            [change(scale), change(scale)],
+            inputs,
+            correlation=change(rho),
+        )
+
+    assert np.array_equal(scores(lambda array: array.transpose(..., "chain")), scores(lambda array: array))
+
+
+@pytest.mark.parametrize("name", ["chain", "draw"])
+def test_arrays_with_other_labels_are_refused(name):
+    ones = xr.DataArray(ONES, {"chain": np.arange(CHAINS), "draw": np.arange(DRAWS)}, ("chain", "draw"))
+    other = ones.assign_coords({name: ones[name] + 1})
+    arguments = {"groups": [1], "log_likelihood": lambda *_, y, mean: y + mean}
+    for scales, rho, mean, what in [
+        ([ones, other], None, 0, r"scales\[1\]"),
+        ([ones, ones], other, 0, "correlation"),
+        ([ones, ones], None, other, "The input 'mean'"),
+    ]:
+        with pytest.raises(ValueError, match=f"{what} has other {name} labels"):
+            new_group_log_likelihood(scales=scales, correlation=rho, inputs={"y": 0, "mean": mean}, **arguments)
+
+
 def test_inputs_can_vary_by_row_and_by_draw():
     rng = np.random.default_rng(4)
     groups = np.array(["b", "a", "b", "a"])
@@ -193,6 +299,9 @@ def test_arviz_leaves_out_one_group_at_a_time():
     assert result.elpd == pytest.approx(result.elpd_i.sum().item())
 
 
+ONES = np.ones((CHAINS, DRAWS))
+
+
 def box(effect, *, y, width):
     return np.where(np.abs(y - effect) < width, 0.0, -np.inf)
 
@@ -230,9 +339,6 @@ def test_a_function_that_fails_far_from_the_center():
 
     with pytest.raises(ArithmeticError, match="impossible to calculate"):
         new_group_log_likelihood(function, [1], [[[1.0]]], {"y": 0.0})
-
-
-ONES = np.ones((CHAINS, DRAWS))
 
 
 @pytest.mark.parametrize(

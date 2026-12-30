@@ -100,7 +100,8 @@ print(az.loo(schools, var_name="new_school"))
 
 The function gives the log likelihood of one row, with all constants. It gets the effect first, then the inputs by name.
 Each is an array with one value for each of many rows and draws, so use functions that work on whole arrays. An input can
-have one value for each row, for each draw or for both.
+have one value for each row, for each draw or for both. The scores keep the chain and draw labels of the arrays from the
+fit, so you can add them to a fit that you thinned.
 
 If each child has a level and a slope, the function takes both effects, and `scales` has two standard deviations. Add
 `correlation` if the model has one. PyMC can make the function:
@@ -122,11 +123,12 @@ with the log likelihoods that PyMC calculates.
 - **Which effects it accepts.** One or two normal effects with mean zero, which no other group shares. If the effects have
   a mean, add it inside the function. For three or more effects, refit the model without each group or fold.
 - **Accuracy.** The average is a sum over evenly spaced points around the peak. The number of points grows until that
-  changes the logarithm by no more than 1e-6. If it does not settle, the call raises an `ArithmeticError` and returns
-  nothing. A likelihood with a jump does this.
+  changes the logarithm by no more than 1e-6, and a shifted set of points agrees. If it does not settle, the call
+  raises an `ArithmeticError` and returns nothing. A likelihood with a jump does this, and so does one with a very narrow
+  peak on top of a wide one.
 - **Its limit.** It looks for one peak, so it can miss a second one that is far away.
-- **Time.** At each draw, it calculates each row about 50 times for one effect and about 1,000 times for two. A
-  beta-binomial model with 100 rows and 1,000 draws took about 1 second for one effect and 25 for two, on one processor
+- **Time.** At each draw, it calculates each row about 60 times for one effect and about 1,100 times for two. A
+  beta-binomial model with 100 rows and 1,000 draws took about 1 second for one effect and 15 for two, on one processor
   core. To save time, score every fifth draw, for example.
 - **Fits from .NET.** A saved file does not have the likelihood. Average
   [in .NET](https://github.com/axiotypic/axiotypic-dotnet/blob/main/bayesian/Held-out-data.md#score-an-entire-new-group)
