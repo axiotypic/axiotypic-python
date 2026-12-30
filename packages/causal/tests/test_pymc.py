@@ -315,6 +315,22 @@ def test_one_value_for_each_child():
     np.testing.assert_allclose(effect, d["gain"] + d["more"] * need[CHILD].mean(), rtol=0, atol=1e-12)
 
 
+@pytest.mark.parametrize("multiply_first", [False, True])
+def test_several_values_for_each_child(multiply_first):
+    """The model can spread the values of each child over the observations before or after it multiplies them."""
+    treated, needs = np.arange(CHILDREN) % 2.0, PICK.normal(size=(CHILDREN, 2))
+    with pm.Model() as built:
+        child = pm.Data("child_idx", CHILD)
+        product, more = pm.Data("treated_needs", treated[:, None] * needs), pm.Normal("more", shape=2)
+        added = pm.math.dot(product, more)[child] if multiply_first else pm.math.dot(product[child], more)
+        score = pm.Normal("gain") * pm.Data("treated", treated)[child] + added
+        pm.Normal("words", score, 1, observed=np.zeros(COUNT))
+    assert "a column of 'treated_needs' varies at only one value of treated" in refusal(built)
+    d = draws(built)
+    effect = average_effect(built, "words", "treated", d, columns={"treated_needs": lambda t: t[:, None] * needs})
+    np.testing.assert_allclose(effect, d["gain"] + d["more"].values @ needs[CHILD].mean(0), rtol=0, atol=1e-12)
+
+
 def test_a_treatment_that_picks_a_parameter():
     arm = TREATED.astype(int)
     with pm.Model() as built:
@@ -340,18 +356,98 @@ def test_a_description_that_does_not_match_the_data_is_refused(wrong):
         average_effect(built, "words", "treated", draws(built), columns={"extra": wrong})
 
 
-def test_a_description_that_mixes_rows_is_refused():
+MIXES = "changes when treated changes in other rows"
+
+
+@pytest.mark.parametrize("treated", [TREATED, np.arange(COUNT) % 2.0], ids=["in blocks", "alternating"])
+def test_a_description_that_mixes_rows_is_refused(treated):
     """It gives the fitted values, but once every row has the same treatment, `t - t.mean()` is zero."""
-    centered = TREATED - TREATED.mean()
-    built = trial_model(centered * AGE_Z)
-    with pytest.raises(ValueError, match="when the treatment of other rows changes"):
+    built = trial_model((treated - treated.mean()) * AGE_Z, treated=treated)
+    with pytest.raises(ValueError, match=MIXES):
         average_effect(built, "words", "treated", draws(built), columns={"extra": lambda t: (t - t.mean()) * AGE_Z})
     d = draws(built)
-    effect = average_effect(built, "words", "treated", d, columns={"extra": lambda t: (t - TREATED.mean()) * AGE_Z})
+    effect = average_effect(built, "words", "treated", d, columns={"extra": lambda t: (t - treated.mean()) * AGE_Z})
     untreated = d["start"].values[..., None] + d["child"].values[..., CHILD] + d["per_year"].values[..., None] * AGE
     scores = [untreated + d["gain"].values[..., None] * t + d["more"].values * (t - 0.5) * AGE_Z for t in (0, 1)]
-    without, treated = (20 / (1 + np.exp(-score)) for score in scores)
-    np.testing.assert_allclose(effect, (treated - without).mean(-1), rtol=0, atol=1e-12)
+    without, with_it = (20 / (1 + np.exp(-score)) for score in scores)
+    np.testing.assert_allclose(effect, (with_it - without).mean(-1), rtol=0, atol=1e-12)
+
+
+def test_a_description_that_centers_within_each_child_is_refused():
+    treated = (UNSEEN > 0).astype(float)
+
+    def within(t):
+        return t - np.array([t[i == CHILD].mean() for i in range(CHILDREN)])[CHILD]
+
+    built = trial_model(within(treated), treated=treated)
+    with pytest.raises(ValueError, match=MIXES):
+        average_effect(built, "words", "treated", draws(built), columns={"extra": within})
+
+
+@pytest.mark.parametrize(
+    "use",
+    [
+        pytest.param(lambda t: t - t.mean(), id="centered"),
+        pytest.param(lambda t: t / t.std(), id="scaled"),
+        pytest.param(
+            lambda t: pm.gp.Latent(cov_func=pm.gp.cov.ExpQuad(1, ls=1.0)).prior("curve", X=t[:, None]),
+            id="Gaussian process",
+            marks=pytest.mark.filterwarnings("ignore:Detected variables likely created by GP objects"),
+        ),
+    ],
+)
+def test_a_model_that_mixes_rows_is_refused(use):
+    with pm.Model() as built:
+        pm.Normal("words", pm.Normal("gain") * use(pm.Data("treated", TREATED)), 1, observed=np.zeros(COUNT))
+    with pytest.raises(ValueError, match=MIXES):
+        accepted(built)
+
+
+@pytest.mark.parametrize(
+    ("build", "changed"),
+    [
+        pytest.param(lambda t: pm.Normal("m", pm.Normal("a") * t, 1), "m", id="latent"),
+        pytest.param(lambda t: pm.Normal("m", pm.Normal("a") * t, 1, observed=UNSEEN), "m", id="observed"),
+        pytest.param(lambda t: pm.Normal("k", pm.Normal("m", pm.Normal("a") * t, 1), 1), "m, k", id="two steps"),
+        pytest.param(lambda t: pm.Normal("b", 0, 1 / t.std()) * t, "b", id="prior"),
+    ],
+)
+def test_a_random_variable_that_the_treatment_changes_is_refused(build, changed):
+    """The draws hold its values under the observed treatment, so the effect through it would be lost."""
+    with pm.Model() as built:
+        t = pm.Data("treated", TREATED)
+        pm.Normal("words", pm.Normal("gain") * t + build(t), 1, observed=np.zeros(COUNT))
+    with pytest.raises(ValueError, match=f"treated changes {changed}, which words depends on"):
+        accepted(built)
+
+
+def test_a_random_variable_that_a_described_input_changes_is_refused():
+    with pm.Model() as built:
+        t, product = pm.Data("treated", TREATED), pm.Data("extra", TREATED * AGE_Z)
+        pm.Normal("words", pm.Normal("gain") * t + pm.Normal("m", product, 1), 1, observed=np.zeros(COUNT))
+    with pytest.raises(ValueError, match="treated changes m, which words depends on"):
+        accepted(built, columns={"extra": lambda t: t * AGE_Z})
+
+
+def test_a_random_variable_that_only_takes_its_size_from_the_treatment_is_left_alone():
+    with pm.Model() as built:
+        t = pm.Data("treated", TREATED, dims="row")
+        score = pm.Normal("gain") * t + pm.Normal("noise", dims="row") + pm.Normal("more", shape=t.shape)
+        pm.Normal("words", score, 1, observed=np.zeros(COUNT))
+    d = draws(built)
+    np.testing.assert_allclose(average_effect(built, "words", "treated", d), d["gain"], rtol=0, atol=1e-12)
+
+
+def test_an_observed_covariate_keeps_its_values():
+    """PyMC would otherwise draw new values for it."""
+    with pm.Model() as built:
+        other = pm.Normal("other", pm.Normal("average"), 1, observed=AGE_Z)
+        score = pm.Normal("gain") * pm.Data("treated", TREATED) + other
+        pm.Poisson("words", pm.math.exp(score), observed=np.ones(COUNT, int))
+    d = draws(built)
+    effect = average_effect(built, "words", "treated", d)
+    np.testing.assert_allclose(effect, (np.exp(d["gain"]) - 1) * np.exp(AGE_Z).mean(), rtol=0, atol=1e-12)
+    assert effect.attrs["held_fixed"] == ["other"]
 
 
 @pytest.mark.parametrize(

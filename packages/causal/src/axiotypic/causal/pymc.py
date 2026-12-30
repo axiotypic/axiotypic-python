@@ -15,9 +15,11 @@ import numpy.typing as npt
 import pymc as pm
 import xarray as xr
 from pymc.distributions.moments import mean
+from pytensor import tensor as pt
 from pytensor.compile.sharedvalue import SharedVariable
 from pytensor.graph.basic import Constant, Variable
-from pytensor.graph.traversal import ancestors
+from pytensor.graph.traversal import ancestors, walk
+from pytensor.tensor.shape import Shape, Shape_i
 from pytensor.tensor.subtensor import AdvancedSubtensor
 
 type _Array = npt.NDArray[Any]
@@ -65,6 +67,9 @@ def average_effect(
 
     PyMC cannot tell that such an input depends on the treatment, so this compares their values, and it can miss one.
     An interaction that the model itself multiplies needs no check.
+
+    It also raises `ValueError` if the treatment changes another random variable that the outcome depends on, or if the
+    outcome of one row depends on the treatment of other rows.
     """
     inputs = _named_inputs(model, outcome)
     columns = dict(columns or {})
@@ -73,30 +78,47 @@ def average_effect(
     for name in (*columns, *fixed):
         if name not in inputs or name == treatment:
             raise ValueError(f"{name!r} is not another pm.Data input of {outcome}.")
-    _refuse_if_left_behind(model, outcome, treatment, described=columns, fixed=fixed)
+    covariates = _observed_covariates(model, outcome, treatment, columns)
+    by_row = list(_inputs_by_row(model, outcome))
+    treated = next((entry for entry in by_row if entry.name == treatment), None)
+    if treated is None or len(treated.columns) != 1:
+        raise ValueError(f"{treatment} needs one value for each row of {outcome}, to compare the other inputs with it.")
+    _refuse_if_left_behind(
+        treatment, treated.columns[0], [e for e in by_row if e is not treated and e.name not in columns], fixed
+    )
 
     observed = np.asarray(model[treatment].get_value())
-    settings = [_like(observed, np.full(observed.shape, value), treatment) for value in (low, high)]
-    changes = [{treatment: setting} for setting in settings]
     for name, column in columns.items():
-        fitted = np.asarray(model[name].get_value())
-        if not _same(np.asarray(column(observed)), fitted):
+        if not _same(np.asarray(column(observed)), np.asarray(model[name].get_value())):
             raise ValueError(f"The function for {name!r} does not give the values that the model was fitted to.")
-        for setting, change in zip(settings, changes, strict=True):
-            change[name] = _like(fitted, column(setting), name)
-            _refuse_if_rows_mix(name, column, observed, setting, fitted, change[name])
+    low_everywhere, high_everywhere = (_like(observed, np.full(observed.shape, v), treatment) for v in (low, high))
+    # A third setting treats half of the rows, to find out whether a row depends on the treatment of others. The half is
+    # random, because an alternating one could treat every row of a child alike.
+    half = np.random.default_rng(0).permutation(len(observed)) % 2 == 0
+    mixed = np.where(half.reshape(-1, *[1] * (observed.ndim - 1)), high_everywhere, low_everywhere)
+    changes = []
+    for setting in (low_everywhere, high_everywhere, mixed):
+        changes.append({**covariates, treatment: setting})
+        for name, column in columns.items():
+            changes[-1][name] = _like(np.asarray(model[name].get_value()), column(setting), name)
     chosen = slice(None) if rows is None else _positions(rows, _rows(model.rvs_to_values[model[outcome]]))
+    treated_rows, other_rows = np.flatnonzero(half[treated.index]), np.flatnonzero(~half[treated.index])
 
     if isinstance(posterior, xr.DataTree):
         posterior = (posterior["posterior"] if "posterior" in posterior.children else posterior).to_dataset()
-    averages = []
+    results = []
     for change in changes:
         with pm.do(model, change) as changed:
-            average = pm.Deterministic("average_expected_outcome", mean(changed[outcome])[chosen].mean())
-            draws = pm.compute_deterministics(posterior, var_names=[average.name], progressbar=False)
-        averages.append(xr.DataArray(draws[average.name]))
-    effect = (averages[1] - averages[0]).rename("effect")
-    return effect.assign_attrs(held_fixed=[name for name in inputs if name != treatment and name not in columns])
+            expected = mean(changed[outcome])
+            parts = [expected[chosen].mean(), expected[treated_rows].sum(), expected[other_rows].sum()]
+            summary = pm.Deterministic("average_expected_outcome", pt.stack(parts))
+            draws = pm.compute_deterministics(posterior, var_names=[summary.name], progressbar=False)
+        results.append(xr.DataArray(draws[summary.name]))
+    lows, highs, mixtures = (result.values for result in results)
+    _refuse_if_rows_mix(treatment, mixtures[..., 1:], np.stack([highs[..., 1], lows[..., 2]], axis=-1))
+    effect = (results[1] - results[0]).isel({results[0].dims[-1]: 0}, drop=True).rename("effect")
+    held = [name for name in inputs if name != treatment and name not in columns]
+    return effect.assign_attrs(held_fixed=[*held, *covariates])
 
 
 def _named_inputs(model: pm.Model, outcome: str) -> tuple[str, ...]:
@@ -120,24 +142,47 @@ class _Input:
     """An array that the outcome depends on, with a row for each observation and a list of columns."""
 
     name: str | None
+    index: npt.NDArray[np.intp]
+    """The row of the array that each observation uses."""
     columns: list[npt.NDArray[np.float64]]
     only_picks: bool
     """Whether the model only uses it to pick a parameter, such as the effect of a child."""
 
 
+def _observed_covariates(
+    model: pm.Model, outcome: str, treatment: str, columns: Collection[str]
+) -> dict[str, Variable[Any, Any]]:
+    """Find the other observed variables that the outcome depends on, and their values.
+
+    PyMC would draw new values for them. Raise if the treatment changes one of them, or a variable that the draws hold,
+    because its values would not follow the treatment.
+    """
+
+    def inputs_except_shapes(variable: Variable[Any, Any]) -> list[Variable[Any, Any]]:
+        # A variable can take its size from the treatment without depending on the values.
+        node = variable.owner
+        return [] if node is None or isinstance(node.op, (Shape, Shape_i)) else list(node.inputs)
+
+    reached = set(ancestors([model[outcome]]))
+    others = [rv for rv in model.basic_RVs if rv in reached and rv is not model[outcome]]
+    changed = {model[name] for name in (treatment, *columns)}
+    follow = [rv.name for rv in others if changed & set(walk([rv], inputs_except_shapes))]
+    if follow:
+        raise ValueError(
+            f"In this model, {treatment} changes {', '.join(follow)}, which {outcome} depends on. The answer would "
+            "leave out that part of the effect, because the draws hold what the treatment gave when the model was "
+            "fitted. If only a prior uses the treatment, calculate that prior outside the model."
+        )
+    return {rv.name: model.rvs_to_values[rv] for rv in others if rv in model.observed_RVs}
+
+
 def _refuse_if_left_behind(
-    model: pm.Model, outcome: str, treatment: str, *, described: Collection[str], fixed: Collection[str]
+    treatment: str, t: npt.NDArray[np.float64], others: list[_Input], fixed: Collection[str]
 ) -> None:
     """Raise if setting the treatment would leave an input that looks as if it was calculated from it."""
-    inputs = list(_inputs_by_row(model, outcome))
-    treatments = [column for entry in inputs if entry.name == treatment for column in entry.columns]
-    if len(treatments) != 1:
-        raise ValueError(f"{treatment} needs one value for each row of {outcome}, to compare the other inputs with it.")
-    t = treatments[0]
     if np.ptp(t) == 0:
         raise ValueError(f"{treatment} has the same value in every row, so the model says nothing about its effect.")
 
-    others = [entry for entry in inputs if entry.name != treatment and entry.name not in described]
     found = []
     for entry in others:
         if entry.name in fixed:
@@ -202,29 +247,43 @@ def _combines(d: npt.NDArray[np.float64], *terms: npt.NDArray[np.float64]) -> bo
 def _inputs_by_row(model: pm.Model, outcome: str) -> Iterator[_Input]:
     """List the arrays that the outcome depends on, each with a row for each observation.
 
-    An array with one value for each child, say, is spread over the rows by the index that the model uses for it.
+    An array with a row for each child, say, is spread over the observations by the index that the model uses for it.
     """
     rows = _rows(model.rvs_to_values[model[outcome]])
     reached = list(ancestors([model[outcome]]))
     nodes = {v.owner for v in reached if v.owner is not None}
     named = set(model.data_vars)
+    lookups = []
+    for node in nodes:
+        if isinstance(node.op, AdvancedSubtensor) and not isinstance(node.op.idx_list[0], slice):
+            index = _value(node.inputs[1])
+            if index is not None and index.shape == (rows,) and index.dtype.kind in "iu":
+                lookups.append((node.inputs[0], index))
     for array in reached:
         value = _value(array)
         if value is None or value.ndim == 0 or value.dtype.kind not in "biuf":
             continue
+        index = _row_index(array, len(value), lookups, rows)
+        if index is None:
+            continue
         uses = [node for node in nodes if any(i is array for i in node.inputs)]
         picks = [isinstance(node.op, AdvancedSubtensor) and node.inputs[0] is not array for node in uses]
-        if value.ndim == 1:
-            for node in uses:
-                if not isinstance(node.op, AdvancedSubtensor) or node.inputs[0] is not array:
-                    continue
-                index = _value(node.inputs[1])
-                if index is not None and index.shape == (rows,) and index.dtype.kind in "iu":
-                    value = value[index]
-                    break
-        if len(value) == rows:
-            columns = [_standardize(column) for column in value.reshape(rows, -1).T]
-            yield _Input(array.name if array in named else None, columns, only_picks=all(picks))
+        columns = [_standardize(column) for column in value[index].reshape(rows, -1).T]
+        yield _Input(array.name if array in named else None, index, columns, only_picks=all(picks))
+
+
+def _row_index(
+    array: Variable[Any, Any], length: int, lookups: list[tuple[Variable[Any, Any], _Array]], rows: int
+) -> _Array | None:
+    """Find the row of an array that each observation uses, or return None if it has no such rows."""
+    fitting = [(source, index) for source, index in lookups if index.max(initial=0) < length]
+    for source, index in fitting:
+        if source is array:
+            return index
+    if length == rows:
+        return np.arange(rows)
+    # The model can calculate something for each child first, and spread the result.
+    return next((index for source, index in fitting if array in ancestors([source])), None)
 
 
 def _standardize(column: _Array) -> npt.NDArray[np.float64]:
@@ -249,25 +308,20 @@ def _like(fitted: _Array, values: npt.ArrayLike, name: str) -> _Array:
     return typed
 
 
-def _refuse_if_rows_mix(
-    name: str,
-    column: Callable[[_Array], npt.ArrayLike],
-    observed: _Array,
-    setting: _Array,
-    fitted: _Array,
-    changed: _Array,
-) -> None:
-    """Raise if the value of one row depends on the treatment of another, as it does with `t - t.mean()`.
+def _refuse_if_rows_mix(treatment: str, mixed: _Array, alone: _Array) -> None:
+    """Raise if the outcome of one row depends on the treatment of another, as it does with `t - t.mean()`.
 
-    Set the treatment in every other row. Then each row has either its fitted value or its new one.
+    `mixed` comes from treating half of the rows, and `alone` from giving every row the treatment of that half or of the
+    other one. They differ only by rounding if each row depends on its own treatment.
     """
-    half = np.arange(len(observed)).reshape(-1, *[1] * (observed.ndim - 1)) % 2 == 0
-    mixed = np.asarray(column(np.where(half, setting, observed)))
-    distance = np.minimum(np.abs(mixed - fitted), np.abs(mixed - changed)).max(initial=0)
-    if not distance <= _TOLERANCE * max(np.abs(fitted).max(initial=0), np.abs(changed).max(initial=0)):
+    gap = np.abs(mixed - alone)
+    usable = np.isfinite(gap)
+    tolerance = np.sqrt(np.finfo(alone.dtype).eps)
+    if not usable.any() or gap[usable].max() > tolerance * np.abs(alone[usable]).max():
         raise ValueError(
-            f"The function for {name!r} gives a row another value when the treatment of other rows changes. "
-            "Calculate a mean or a scale from the observed treatment once, outside the function."
+            f"The expected outcome of a row changes when {treatment} changes in other rows. This happens if the model, "
+            "or a function in `columns`, calculates a mean or a scale from the treatment. That changes once every row "
+            "has the same treatment. Calculate it once, from the observed treatment, before you build the model."
         )
 
 

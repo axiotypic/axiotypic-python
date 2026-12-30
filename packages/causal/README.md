@@ -110,15 +110,23 @@ The check compares values, so it can miss one:
 
 - a product of a centered treatment and something that the model does not hold
 - an index that joins the treatment to something else, such as one number for each arm and school
+- values that reach the rows through two indexes, such as from school to child and from child to row
 
-`change.attrs["held_fixed"]` lists every named input that kept its observed values. Look for one that depends on the
-treatment. It should also not be something that the treatment changes, such as practice, because the answer would leave
-out that part of the effect. The graph can tell you:
+`change.attrs["held_fixed"]` lists every named input and every other observed variable that kept its values. Look for one
+that depends on the treatment. It should also not be something that the treatment changes, such as practice, because the
+answer would leave out that part of the effect. The graph can tell you:
 
 ```python
 held = [names.get(name, name) for name in change.attrs["held_fixed"]]
 effect.check(held).require()
 ```
+
+`average_effect` also raises an error in two cases where the model cannot answer the question this way:
+
+- **The treatment changes another random variable that the outcome depends on**, such as a model that estimates practice
+  too. The draws hold the values of practice that went with the observed treatment.
+- **The outcome of one row depends on the treatment of other rows**, such as `t - t.mean()`. The mean changes once every
+  row has the same treatment. Calculate it before you build the model.
 
 PyMC has no expected value for some outcomes, such as a censored, truncated or categorical one. It raises an error for
 them.

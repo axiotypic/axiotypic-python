@@ -41,6 +41,7 @@ words:
   - biuf
   - capsys
   - covariate
+  - covariates
   - dagitty
   - datatree
   - ddof
@@ -59,6 +60,8 @@ words:
   - Henckel
   - HSGP
   - iinfo
+  - intp
+  - isel
   - keepdims
   - Liang
   - linalg
