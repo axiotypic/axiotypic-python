@@ -38,25 +38,32 @@ words:
   - axiotypic
   - backslashreplace
   - bfmi
+  - biuf
   - capsys
   - covariate
   - dagitty
   - datatree
   - ddof
+  - deterministics
   - ebfmi
   - ecdf
   - elpd
   - filterwarnings
   - finfo
   - fixturenames
+  - flatnonzero
   - frankbuckley
   - frombuffer
   - frozenset
   - fstat
   - Henckel
+  - HSGP
   - iinfo
   - keepdims
   - Liang
+  - linalg
+  - logit
+  - lstsq
   - Maathuis
   - matern
   - matplotlib
@@ -84,6 +91,7 @@ words:
   - sharedvalue
   - Shen
   - Shpitser
+  - subtensor
   - testpaths
   - timedelta
   - tobytes

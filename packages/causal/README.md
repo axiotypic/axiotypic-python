@@ -6,6 +6,8 @@ model's inputs give the effect that you want and, if not, which path is wrong.
 A pass means that the inputs are right if the graph is right. It cannot tell you whether the graph is right, or whether
 the data can support the comparison.
 
+After you fit a PyMC model, `average_effect` can calculate the effect from it.
+
 ## Ask a question
 
 Suppose prior attainment affects who gets tutoring and who passes an exam. Tutoring also leads to more practice.
@@ -66,7 +68,14 @@ check.require()  # raises CausalCheckError if the check failed
 Install the `pymc` extra. Then take the names from the model itself, not from a list that can differ from it:
 
 ```python
+import pymc as pm
 from axiotypic.causal.pymc import model_inputs
+
+with pm.Model() as model:
+    t = pm.Data("tutoring", tutored)
+    prior = pm.Data("attainment_z", attainment)
+    score = pm.Normal("start") + pm.Normal("b_t") * t + pm.Normal("b_prior") * prior + pm.Normal("b_both") * t * prior
+    pm.Bernoulli("passed", logit_p=score, observed=passed)
 
 names = {"attainment_z": "prior"}
 inputs = {name: names.get(name, name) for name in model_inputs(model, "passed")}
@@ -75,6 +84,44 @@ effect.check_model(inputs, declared=["prior"]).require()
 
 `model_inputs` lists each `pm.Data` container that the outcome depends on. It leaves out one that the model holds but
 never uses. It warns about an array of observations with no name, because it cannot tell what that is.
+
+### Calculate the effect from a PyMC model
+
+A coefficient is rarely the effect that you want to report. `average_effect` gives it in the units of the outcome: here,
+the change in the chance of passing. It sets the treatment to 0 and then to 1 in every row, and averages the change in
+the expected outcome. There is one answer for each draw, so you can summarize it with ArviZ.
+
+```python
+from axiotypic.causal.pymc import average_effect
+
+change = average_effect(model, "passed", "tutoring", posterior)  # such as idata.posterior
+print(float(change.median()), float((change > 0).mean()))
+```
+
+Use `low` and `high` for other values, and `rows` to average over some of the rows.
+
+**Multiply an interaction inside the model**, as `t * prior` above. Then setting the treatment changes the interaction
+too. If the model holds the product as data of its own, PyMC leaves it as it was and the effect is wrong. The same
+happens to a smooth curve that has its own copy of the treatment. So `average_effect` raises an error if another input
+looks as if it was calculated from the treatment. You can then say how to calculate it, with
+`columns={"tutoring_prior": lambda t: t * attainment}`. If it only looks that way, name it in `fixed`.
+
+The check compares values, so it can miss one:
+
+- a product of a centered treatment and something that the model does not hold
+- an index that joins the treatment to something else, such as one number for each arm and school
+
+`change.attrs["held_fixed"]` lists every named input that kept its observed values. Look for one that depends on the
+treatment. It should also not be something that the treatment changes, such as practice, because the answer would leave
+out that part of the effect. The graph can tell you:
+
+```python
+held = [names.get(name, name) for name in change.attrs["held_fixed"]]
+effect.check(held).require()
+```
+
+PyMC has no expected value for some outcomes, such as a censored, truncated or categorical one. It raises an error for
+them.
 
 ## Work with a data set
 
