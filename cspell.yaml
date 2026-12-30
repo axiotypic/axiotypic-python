@@ -43,6 +43,8 @@ words:
   - dagitty
   - datatree
   - ddof
+  - dropna
+  - dtype
   - ebfmi
   - ecdf
   - elpd
@@ -70,6 +72,7 @@ words:
   - numpy
   - Perković
   - pointwise
+  - pyarrow
   - pycache
   - pymc
   - pyproject
@@ -84,6 +87,8 @@ words:
   - sharedvalue
   - Shen
   - Shpitser
+  - SPSS
+  - statsmodels
   - testpaths
   - timedelta
   - tobytes
