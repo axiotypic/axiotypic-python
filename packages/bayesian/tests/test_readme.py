@@ -22,13 +22,19 @@ def test_the_examples_run(capsys, monkeypatch, tmp_path):
         shutil.copy(FILES / f"{file}.axiotypic", tmp_path / f"{name}.axiotypic")
     monkeypatch.chdir(tmp_path)
     blocks = re.findall(r"```python\n(.*?)```", README.read_text(encoding="utf-8"), re.DOTALL)
-    assert len(blocks) == 4
+    # The tests do not need PyMC.
+    blocks = [block for block in blocks if "import pymc" not in block]
+    assert len(blocks) == 5
     names = {}
     for block in blocks:
         exec(block, names)
     printed = capsys.readouterr().out
     assert "school.slope1.effect[A]" in printed
     assert "elpd_diff" in printed
+    error, tau = names["schools"]["constant_data/sigma"], names["schools"]["posterior/tau"]
+    gap = names["schools"]["observed_data/obs"] - names["schools"]["posterior/mu"]
+    exact = -0.5 * (np.log(2 * np.pi * (error**2 + tau**2)) + gap**2 / (error**2 + tau**2))
+    assert np.allclose(names["scores"], exact.transpose("chain", "draw", "school"), rtol=0, atol=1e-9)
     with xr.open_datatree("schools.nc", engine="h5netcdf") as saved:
         assert set(saved.children) == {"posterior", "sample_stats"}
     assert set(names["tree"].children) >= {"posterior_predictive", "observed_data"}

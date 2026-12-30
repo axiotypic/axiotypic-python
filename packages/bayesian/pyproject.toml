@@ -1,7 +1,7 @@
 [project]
 name = "axiotypic-bayesian"
 version = "0.1.0"
-description = "Open a Bayesian fit that Axiotypic saved in .NET as the DataTree that ArviZ uses"
+description = "Open a Bayesian fit that Axiotypic saved in .NET in ArviZ, and score how well a model predicts a new group"
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
