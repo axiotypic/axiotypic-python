@@ -4,6 +4,7 @@ import copy
 import hashlib
 import itertools
 import json
+import math
 import os
 import pickle
 import subprocess
@@ -939,6 +940,35 @@ def test_number_keys_never_enter_a_hash_table(monkeypatch):
     group["keys"].append(1)
     with pytest.raises(SavedDrawsError, match="RepeatedKey"):
         _draws._keys(group, "the group")
+
+
+def test_dimensions_with_number_keys_that_collide_stay_apart(path):
+    # Python gives each of these numbers the hash 0. Dimensions with the same name are compared by their labels, so many
+    # labels with one hash would make that very slow.
+    numbers = [multiple * (2**61 - 1) for multiple in range(-4, 5)]
+    assert {hash(number) for number in numbers} == {0}
+    file = SavedFile("prior")
+    content = file.content
+    labels = [list(keys) for keys in itertools.permutations(numbers, 2)]
+    for index, keys in enumerate([*labels, labels[0]]):
+        group = {"name": "school", "type": "int64", "comparer": "default", "keys": keys}
+        content["schemas"].append({**content["schemas"][0], "columns": [], "groups": [group]})
+        content["dimensions"].append({"name": "school", "length": 2, "schema": len(content["schemas"]) - 1})
+        shape = [content["chains"], content["draws"], 2]
+        file.arrays[f"extra.{index}"] = ["F64", shape, bytes(8 * math.prod(shape))]
+        dimension = len(content["dimensions"]) - 1
+        content["variables"].append(
+            {"name": f"extra{index}", "length": 2, "dimension": dimension, "values": {"array": f"extra.{index}"}}
+        )
+    prior = read_draws(file.write(path))["prior"]
+    names = [prior[f"extra{index}"].dims[-1] for index in range(len(labels))]
+    assert len(set(names)) == len(labels)
+    assert prior[f"extra{len(labels)}"].dims[-1] == names[0]
+    assert [prior[name].values.tolist() for name in names] == labels
+    assert prior[names[0]].dtype == np.int64
+
+    identities = [_draws._labels(np.array(keys)).identity for keys in labels]
+    assert len({hash(identity) for identity in identities}) == len(labels)
 
 
 def remove_energy(content):

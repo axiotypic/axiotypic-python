@@ -725,7 +725,8 @@ def _column_labels(columns: list[str]) -> _Labels:
 
 
 def _labels(values: Values) -> _Labels:
-    return _Labels(values, None, (values.dtype.kind, tuple(values.tolist())))
+    # The identity is a key of a dictionary. As in _keys, chosen numbers could make that slow, so hold them as text.
+    return _Labels(values, None, (values.dtype.kind, tuple(map(str, values.tolist()))))
 
 
 def _labeled(name: str, labels: _Labels) -> _Dimension:
