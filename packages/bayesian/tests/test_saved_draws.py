@@ -22,6 +22,7 @@ from saved_files import EXPECTED, FILES, NETCDF, SavedFile, needs_netcdf, write_
 
 ACCEPTED = [name for name in EXPECTED if name != "weighted"]
 FITS = [name for name in EXPECTED if "sampler" in EXPECTED[name]]
+PRIORS = ["prior", "normal"]
 RESAMPLED = ["resampled", "moved", "tuned"]
 
 pytestmark = pytest.mark.filterwarnings("ignore:The variable 'cost/benefit':UserWarning")
@@ -46,6 +47,15 @@ def assert_same_bits(first, second):
                 assert variable.values.tobytes() == other.values.tobytes()
 
 
+def with_values(name, variable, first):
+    """Return a file in which a variable begins with other values."""
+    file = SavedFile(name)
+    values = file.values(f"values.{variable}")
+    values[: len(first)] = first
+    file.arrays[f"values.{variable}"][2] = values.tobytes()
+    return file
+
+
 def assert_netcdf_keeps(tree, path):
     """Write the tree and compare what xarray reads back."""
     if NETCDF:
@@ -58,7 +68,7 @@ def assert_netcdf_keeps(tree, path):
 def test_every_value_has_the_bits_that_dotnet_saved(name):
     expected = EXPECTED[name]
     tree = read_draws(FILES / f"{name}.axiotypic")
-    groups = {"prior"} if name == "prior" else {"posterior", "sample_stats"} if name in FITS else {"posterior"}
+    groups = {"prior"} if name in PRIORS else {"posterior", "sample_stats"} if name in FITS else {"posterior"}
     if "logLikelihoods" in expected:
         groups.add("log_likelihood")
     assert set(tree.children) == groups
@@ -78,7 +88,7 @@ def test_every_value_has_the_bits_that_dotnet_saved(name):
     assert draws.attrs["seed"] == expected["seed"]
 
 
-@pytest.mark.parametrize("name", ["scored", "pooled"])
+@pytest.mark.parametrize("name", ["scored", "pooled", "limited"])
 def test_log_likelihoods_keep_each_bit_and_unit_in_order(name):
     tree = read_draws(FILES / f"{name}.axiotypic")
     group = tree["log_likelihood"]
@@ -210,7 +220,7 @@ def test_the_sampler_records_match(name):
 @pytest.mark.parametrize("name", [name for name in ACCEPTED if name not in RESAMPLED])
 def test_the_arviz_summary_has_the_labels_that_dotnet_shows(name):
     tree = read_draws(FILES / f"{name}.axiotypic")
-    summary = az.summary(tree, group="prior" if name == "prior" else "posterior")
+    summary = az.summary(tree, group="prior" if name in PRIORS else "posterior")
     names = [line for variable in EXPECTED[name]["variables"].values() for line in variable["summary"]]
     assert list(summary.index) == [line.replace("/", "_") for line in names]
 
@@ -643,10 +653,10 @@ def test_the_checksum_comes_before_everything_else(path):
 
 def test_the_versions_come_before_the_other_fields(path):
     file = SavedFile("weighted")
-    file.content["version"] = 4
+    file.content["version"] = 6
     del file.content["draws"]
     file.content["unknown"] = 1
-    assert "has 4" in assert_refused(file.write(path), "UnknownVersion")
+    assert "has 6" in assert_refused(file.write(path), "UnknownVersion")
     file.content["format"] = "axiotypic.regression-fit"
     assert "axiotypic.regression-fit" in assert_refused(file.write(path), "UnknownFormat")
     file.metadata = {"axiotypic": "2"}
@@ -655,20 +665,22 @@ def test_the_versions_come_before_the_other_fields(path):
     assert_refused(file.write(path), "UnknownFormat")
 
 
-@pytest.mark.parametrize("version", [True, 1.0, 3.0, "1", 0, 4, [1]])
-def test_only_the_numbers_1_to_3_are_versions(path, version):
+@pytest.mark.parametrize("version", [True, 1.0, 5.0, "1", 0, 6, [1]])
+def test_only_the_numbers_1_to_5_are_versions(path, version):
     file = SavedFile("prior")
     file.content["version"] = version
     assert_refused(file.write(path), "UnknownVersion")
 
 
-# Version 2 only adds bounds, blocks with several transforms and the settings of a curve. Version 3 only adds responses.
+# Version 2 adds bounds, blocks with several transforms and the settings of a curve. Version 3 adds responses, version 4
+# proportions, and version 5 one-sided bounds, censored responses and tables. None of them changes what was there.
 @pytest.mark.parametrize("name", ACCEPTED)
 def test_a_file_without_the_new_fields_reads_the_same_in_later_versions(path, name):
     file = SavedFile(name)
-    first = {"bounded": 2, "curve": 2, "counts": 3}.get(name, 1)
+    newer = {"bounded": 2, "curve": 2, "counts": 3, "normal": 4, "shares": 4, "grouped": 4, "limited": 5, "table": 5}
+    first = newer.get(name, 1)
     assert file.content["version"] == first
-    for version in range(first, 4):
+    for version in range(first, 6):
         file.content["version"] = version
         assert_same_bits(read_draws(FILES / f"{name}.axiotypic"), read_draws(file.write(path)))
 
@@ -680,7 +692,7 @@ def test_the_likelihood_of_a_response_does_not_change_the_tree(path):
         {"name": "returns", "distribution": "Binomial"},
         {"name": "first"},
     ]
-    for version in (1, 2, 3):
+    for version in range(1, 6):
         file.content["version"] = version
         assert_same_bits(read_draws(FILES / "counts.axiotypic"), read_draws(file.write(path)))
 
@@ -689,10 +701,12 @@ def test_the_likelihood_of_a_response_does_not_change_the_tree(path):
     ("counts", 1, "UnknownField"),
     ("counts", 2, "UnknownField"),
     ("prior", 3, "UnknownField"),
+    ("prior", 5, "UnknownField"),
     ("resampled", 2, "UnknownField"),
     ("resampled", 3, None),
+    ("resampled", 5, None),
 ])  # fmt: skip
-def test_only_version_3_has_responses_and_never_for_the_prior(path, name, version, word):
+def test_responses_start_in_version_3_and_never_apply_to_the_prior(path, name, version, word):
     file = SavedFile(name)
     file.content["version"] = version
     file.content["responses"] = [{"name": "y", "distribution": "Normal"}]
@@ -711,6 +725,109 @@ def test_version_1_has_no_bounds_and_one_transform_for_each_parameter(path):
     assert_refused(file.write(path), "UnknownField")
     del file.content["parameters"][1]["lower"], file.content["parameters"][1]["upper"]
     assert_refused(file.write(path), "UnknownType")
+
+
+def test_proportions_keep_every_share_and_its_label():
+    shares = read_draws(FILES / "shares.axiotypic")["posterior/p"]
+    assert shares.dims == ("chain", "draw", "mode")
+    assert shares["mode"].values.tolist() == ["sign", "speech", "both"]
+    assert np.abs(shares.sum("mode") - 1).max() <= 1e-12
+
+
+def test_each_group_has_its_own_proportions(path):
+    shares = read_draws(FILES / "grouped.axiotypic")["posterior/p"]
+    labels = ["A, sign", "A, speech", "A, both", "B, sign", "B, speech", "B, both"]
+    assert shares["child, mode"].values.tolist() == labels
+    assert np.abs(shares.values.reshape(2, 30, 2, 3).sum(axis=-1) - 1).max() <= 1e-12
+    # The six shares still have a total of 2, but those of each child do not have a total of 1.
+    assert_refused(with_values("grouped", 0, [0.25, 0.25, 0.25, 0.5, 0.5, 0.25]).write(path), "InvalidValue")
+
+
+def test_the_cells_of_a_table_have_the_labels_of_both_sides():
+    posterior = read_draws(FILES / "table.axiotypic")["posterior"]
+    labels = ["2024, small", "2024, medium", "2024, large", "2025, small", "2025, medium", "2025, large"]
+    assert posterior["both"].dims == ("chain", "draw", "year, size")
+    assert posterior["year, size"].values.tolist() == labels
+    # Each row and each column of these effects has a total of zero.
+    cells = posterior["both"].values.reshape(2, 30, 2, 3)
+    assert max(np.abs(cells.sum(axis=2)).max(), np.abs(cells.sum(axis=3)).max()) < 1e-12
+
+
+@pytest.mark.parametrize("keys", [[], list("abcd")])
+@pytest.mark.parametrize("sides", [("rowSchema", "columnSchema"), ("columnSchema",)])
+def test_the_groups_of_a_table_match_its_six_cells(path, sides, keys):
+    file = SavedFile("table")
+    file.content["schemas"][1]["groups"][0]["keys"] = keys
+    for dimension in file.content["dimensions"][2:]:
+        for side in {"rowSchema", "columnSchema"} - set(sides):
+            dimension.pop(side, None)
+    assert_refused(file.write(path), "DimensionMismatch")
+
+
+def test_the_groups_of_both_sides_give_the_number_of_cells(path):
+    # Two years and one size give two cells. That divides six, but it is not six.
+    file = SavedFile("table")
+    file.content["schemas"][1]["groups"][0]["keys"] = ["small"]
+    assert "dimensions[2]" in assert_refused(file.write(path), "DimensionMismatch")
+
+
+def test_a_table_does_not_have_training_rows(path):
+    file = SavedFile("table")
+    file.content["dimensions"][2]["trainingRows"] = True
+    file.manifest["trainingData"] = "derived"
+    assert "groups of a table" in assert_refused(file.write(path), "InvalidValue")
+
+
+def test_each_group_has_the_same_number_of_proportions(path):
+    # Everything else agrees on five shares, which two children cannot have.
+    file = SavedFile("grouped")
+    file.content["parameters"][0]["length"] = 3
+    file.content["dimensions"][0].update(length=5, elementNames=list("abcde"))
+    file.arrays["values.0"][1:] = [[2, 30, 5], np.full(300, 0.4).tobytes()]
+    file.arrays["coordinates.0"][1:] = [[2, 30, 3], bytes(8 * 180)]
+    assert "different numbers of shares" in assert_refused(file.write(path), "DimensionMismatch")
+
+
+@pytest.mark.parametrize("shares", [[0.25, 0.25, 0.25], [1.5, -0.25, -0.25], [0.5, 0.25, 0.25 + 1e-11]])
+def test_proportions_are_not_negative_and_have_a_total_of_one(path, shares):
+    assert_refused(with_values("shares", 0, shares).write(path), "InvalidValue")
+
+
+def test_proportions_can_be_zero_and_have_a_rounding_error(path):
+    for shares in ([0, 1, 0], [0.5, 0.25, 0.25 + 1e-13]):
+        saved = read_draws(with_values("shares", 0, shares).write(path))["posterior/p"]
+        assert saved.values[0, 0].tolist() == shares
+
+
+# In the file, the first site is 1 or more, the second is -1 or less, and the third is from -2 to 2.
+@pytest.mark.parametrize(
+    ("variable", "element", "bound", "outside"),
+    [(0, 0, 1, 0.9), (0, 1, -1, -0.9), (0, 2, -2, -2.1), (0, 2, 2, 2.1), (1, 0, 0.25, 0.24)],
+)
+def test_a_value_can_be_at_its_bound_but_not_beyond_it(path, variable, element, bound, outside):
+    values = SavedFile("limited").values(f"values.{variable}")
+    values[element] = bound
+    read_draws(with_values("limited", variable, values).write(path))
+    values[element] = outside
+    assert_refused(with_values("limited", variable, values).write(path), "InvalidValue")
+
+
+def test_a_censored_response_says_so():
+    tree = read_draws(FILES / "limited.axiotypic")
+    assert tree["log_likelihood/y"].attrs == {"distribution": "Normal", "kind": "censored"}
+
+
+@pytest.mark.parametrize("version", [3, 4])
+def test_censoring_and_one_sided_bounds_start_in_version_5(path, version):
+    file = SavedFile("scored")
+    file.content["version"] = version
+    file.content["logLikelihoods"][0]["kind"] = "censored"
+    assert_refused(file.write(path), "UnknownType")
+    file = SavedFile("limited")
+    file.content["version"] = version
+    assert "one transform for each element" in assert_refused(file.write(path), "InvalidValue")
+    file.content["parameters"][0]["transform"] = "log"
+    assert "parameters[1]" in assert_refused(file.write(path), "UnknownType")
 
 
 @needs_netcdf
@@ -1006,6 +1123,33 @@ def remove_energy(content):
         ("prior", set_field("parameters", 0, "transform", value="exp"), "UnknownType"),
         ("prior", set_field("parameters", 0, "name", value="scale"), "RepeatedKey"),
         ("prior", set_field("parameters", 0, "lower", value=0), "UnknownField"),
+        ("grouped", set_field("parameters", 0, "proportionGroups", value=1), "InvalidReference"),
+        ("grouped", set_field("parameters", 0, "transform", value="identity"), "InvalidReference"),
+        ("grouped", set_field("parameters", 0, "length", value=3), "DimensionMismatch"),
+        ("grouped", set_field("version", value=3), "UnknownField"),
+        ("grouped", remove_field("parameters", 0, "proportionGroups"), "DimensionMismatch"),
+        ("grouped", remove_field("schemas", 0, "groups"), "InvalidReference"),
+        ("table", set_field("version", value=4), "UnknownField"),
+        ("table", remove_field("dimensions", 2, "elementNames"), "InvalidValue"),
+        ("table", set_field("dimensions", 2, "rowSchema", value=1), "DimensionMismatch"),
+        ("table", set_field("dimensions", 3, "columnSchema", value=9), "InvalidReference"),
+        ("table", remove_field("schemas", 0, "groups"), "InvalidReference"),
+        ("shares", set_field("version", value=3), "UnknownType"),
+        ("shares", set_field("parameters", 0, "length", value=3), "DimensionMismatch"),
+        ("shares", set_field("parameters", 0, "length", value="2"), "InvalidValue"),
+        ("shares", set_field("parameters", 0, "lower", value=0), "InvalidValue"),
+        ("shares", set_field("parameters", 0, "schema", value=0), "InvalidValue"),
+        ("shares", remove_field("parameters", 0, "dimension"), "InvalidValue"),
+        ("limited", set_field("parameters", 0, "transform", 1, value="stickBreaking"), "UnknownType"),
+        ("limited", set_field("parameters", 0, "transform", 0, value="lowerLog"), "MissingField"),
+        ("limited", set_field("parameters", 0, "transform", 0, value={"transform": "log"}), "InvalidValue"),
+        ("limited", set_field("parameters", 0, "transform", 0, "upper", value=5), "InvalidValue"),
+        ("limited", set_field("parameters", 0, "transform", 0, "lower", value="1"), "InvalidValue"),
+        ("limited", remove_field("parameters", 0, "transform", 0, "lower"), "MissingField"),
+        ("limited", remove_field("parameters", 0, "transform", 1, "upper"), "MissingField"),
+        ("limited", remove_field("parameters", 1, "lower"), "MissingField"),
+        ("limited", set_field("parameters", 1, "upper", value=5), "InvalidValue"),
+        ("limited", set_field("logLikelihoods", 0, "kind", value="ordinal"), "UnknownType"),
         ("bounded", set_field("parameters", 1, "transform", value="logit"), "InvalidValue"),
         ("bounded", set_field("parameters", 1, "transform", value="other"), "UnknownType"),
         ("bounded", set_field("parameters", 1, "transform", value=["scaledLogit"]), "InvalidValue"),
