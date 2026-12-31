@@ -1,4 +1,4 @@
-"""Read files that .NET wrote. `files/WriteFiles.cs` holds the same values, in the same order."""
+"""Read files that .NET wrote. `SharedFiles.cs` in axiotypic-dotnet holds the same values, in the same order."""
 
 import contextlib
 import json
@@ -17,7 +17,7 @@ import pyarrow as pa
 import pytest
 from axiotypic.data_frames import LabeledFrame, read_arrow
 
-FILES = Path(__file__).parent / "files"
+FILES = Path(__file__).parents[3] / "test-data" / "axiotypic-dotnet" / "numerics"
 KEY = b"axiotypic.labels.v1"
 
 LEAP_DAY = datetime(2024, 2, 29, 9, 30, tzinfo=UTC)

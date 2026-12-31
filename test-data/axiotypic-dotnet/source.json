@@ -23,6 +23,10 @@
     "bayesian/arviz-export/tests/files/weighted.axiotypic",
     "bayesian/test/Axiotypic.Statistics.Bayesian.Tests/ReferenceValues/group_average.json",
     "causal/test/Axiotypic.Causal.Tests/ReferenceValues/graphs.json",
-    "causal/test/Axiotypic.Causal.Tests/ReferenceValues/dagitty.json"
+    "causal/test/Axiotypic.Causal.Tests/ReferenceValues/dagitty.json",
+    "numerics/test/Axiotypic.DataFrames.Arrow.Tests/Fixtures/survey.arrow",
+    "numerics/test/Axiotypic.DataFrames.Arrow.Tests/Fixtures/typed.arrow",
+    "numerics/test/Axiotypic.DataFrames.Arrow.Tests/Fixtures/empty.arrow",
+    "numerics/test/Axiotypic.DataFrames.Arrow.Tests/Fixtures/precise.arrow"
   ]
 }
