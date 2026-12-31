@@ -14,6 +14,7 @@ members = ["packages/*"]
 [tool.uv.sources]
 axiotypic-bayesian = { workspace = true }
 axiotypic-causal = { workspace = true }
+axiotypic-data-frames = { workspace = true }
 
 [dependency-groups]
 dev = [
@@ -21,6 +22,7 @@ dev = [
     # h5py has no wheels for Python 3.15 yet.
     "axiotypic-bayesian[netcdf]; python_version < '3.15'",
     "axiotypic-causal",
+    "axiotypic-data-frames[pandas,polars]",
     "mypy>=2.5",
     "pytest>=9.2",
     "ruff>=0.17.8",
@@ -50,12 +52,12 @@ ignore = [
 strict = true
 namespace_packages = true
 explicit_package_bases = true
-mypy_path = "$MYPY_CONFIG_FILE_DIR/packages/bayesian/src:$MYPY_CONFIG_FILE_DIR/packages/causal/src"
-files = ["packages/bayesian/src", "packages/causal/src", "eng"]
+mypy_path = "$MYPY_CONFIG_FILE_DIR/packages/bayesian/src:$MYPY_CONFIG_FILE_DIR/packages/causal/src:$MYPY_CONFIG_FILE_DIR/packages/data-frames/src"
+files = ["packages/bayesian/src", "packages/causal/src", "packages/data-frames/src", "eng"]
 
 # These have no complete type hints.
 [[tool.mypy.overrides]]
-module = "pymc.*"
+module = ["pandas.*", "pyarrow.*", "pymc.*"]
 ignore_missing_imports = true
 
 [[tool.mypy.overrides]]

@@ -47,6 +47,8 @@ words:
   - datatree
   - ddof
   - deterministics
+  - dropna
+  - dtype
   - dvectors
   - ebfmi
   - ecdf
@@ -93,6 +95,7 @@ words:
   - numpy
   - Perković
   - pointwise
+  - pyarrow
   - pycache
   - pymc
   - pyproject
@@ -110,6 +113,8 @@ words:
   - Shen
   - Shpitser
   - slogdet
+  - SPSS
+  - statsmodels
   - subtensor
   - testpaths
   - timedelta
