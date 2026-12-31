@@ -178,6 +178,8 @@ names, or else the positions from 0. A group effect has the attribute `design_co
 **Proportions.** A set of proportions has every share, also the last one, which the others determine. If each group has
 its own set, one dimension holds them all, with labels such as `A, speech` for the share `speech` of child `A`.
 
+**Tables of effects.** One dimension holds the cells of a table, with labels such as `2024, small`.
+
 **Approximate curves.** The coefficients of a curve have the attributes `curve_center`, `curve_half_width` and
 `curve_kernel`. With them you can calculate the curve at any input in its interval:
 

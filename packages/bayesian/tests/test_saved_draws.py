@@ -673,11 +673,12 @@ def test_only_the_numbers_1_to_5_are_versions(path, version):
 
 
 # Version 2 adds bounds, blocks with several transforms and the settings of a curve. Version 3 adds responses, version 4
-# proportions, and version 5 one-sided bounds and censored responses. None of them changes what was there before.
+# proportions, and version 5 one-sided bounds, censored responses and tables. None of them changes what was there.
 @pytest.mark.parametrize("name", ACCEPTED)
 def test_a_file_without_the_new_fields_reads_the_same_in_later_versions(path, name):
     file = SavedFile(name)
-    first = {"bounded": 2, "curve": 2, "counts": 3, "normal": 4, "shares": 4, "grouped": 4, "limited": 5}.get(name, 1)
+    newer = {"bounded": 2, "curve": 2, "counts": 3, "normal": 4, "shares": 4, "grouped": 4, "limited": 5, "table": 5}
+    first = newer.get(name, 1)
     assert file.content["version"] == first
     for version in range(first, 6):
         file.content["version"] = version
@@ -740,6 +741,41 @@ def test_each_group_has_its_own_proportions(path):
     assert np.abs(shares.values.reshape(2, 30, 2, 3).sum(axis=-1) - 1).max() <= 1e-12
     # The six shares still have a total of 2, but those of each child do not have a total of 1.
     assert_refused(with_values("grouped", 0, [0.25, 0.25, 0.25, 0.5, 0.5, 0.25]).write(path), "InvalidValue")
+
+
+def test_the_cells_of_a_table_have_the_labels_of_both_sides():
+    posterior = read_draws(FILES / "table.axiotypic")["posterior"]
+    labels = ["2024, small", "2024, medium", "2024, large", "2025, small", "2025, medium", "2025, large"]
+    assert posterior["both"].dims == ("chain", "draw", "year, size")
+    assert posterior["year, size"].values.tolist() == labels
+    # Each row and each column of these effects has a total of zero.
+    cells = posterior["both"].values.reshape(2, 30, 2, 3)
+    assert max(np.abs(cells.sum(axis=2)).max(), np.abs(cells.sum(axis=3)).max()) < 1e-12
+
+
+@pytest.mark.parametrize("keys", [[], list("abcd")])
+@pytest.mark.parametrize("sides", [("rowSchema", "columnSchema"), ("columnSchema",)])
+def test_the_groups_of_a_table_match_its_six_cells(path, sides, keys):
+    file = SavedFile("table")
+    file.content["schemas"][1]["groups"][0]["keys"] = keys
+    for dimension in file.content["dimensions"][2:]:
+        for side in {"rowSchema", "columnSchema"} - set(sides):
+            dimension.pop(side, None)
+    assert_refused(file.write(path), "DimensionMismatch")
+
+
+def test_the_groups_of_both_sides_give_the_number_of_cells(path):
+    # Two years and one size give two cells. That divides six, but it is not six.
+    file = SavedFile("table")
+    file.content["schemas"][1]["groups"][0]["keys"] = ["small"]
+    assert "dimensions[2]" in assert_refused(file.write(path), "DimensionMismatch")
+
+
+def test_a_table_does_not_have_training_rows(path):
+    file = SavedFile("table")
+    file.content["dimensions"][2]["trainingRows"] = True
+    file.manifest["trainingData"] = "derived"
+    assert "groups of a table" in assert_refused(file.write(path), "InvalidValue")
 
 
 def test_each_group_has_the_same_number_of_proportions(path):
@@ -1093,6 +1129,11 @@ def remove_energy(content):
         ("grouped", set_field("version", value=3), "UnknownField"),
         ("grouped", remove_field("parameters", 0, "proportionGroups"), "DimensionMismatch"),
         ("grouped", remove_field("schemas", 0, "groups"), "InvalidReference"),
+        ("table", set_field("version", value=4), "UnknownField"),
+        ("table", remove_field("dimensions", 2, "elementNames"), "InvalidValue"),
+        ("table", set_field("dimensions", 2, "rowSchema", value=1), "DimensionMismatch"),
+        ("table", set_field("dimensions", 3, "columnSchema", value=9), "InvalidReference"),
+        ("table", remove_field("schemas", 0, "groups"), "InvalidReference"),
         ("shares", set_field("version", value=3), "UnknownType"),
         ("shares", set_field("parameters", 0, "length", value=3), "DimensionMismatch"),
         ("shares", set_field("parameters", 0, "length", value="2"), "InvalidValue"),

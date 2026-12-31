@@ -492,6 +492,8 @@ class _Draws:
         where = f"dimensions[{index}]"
         # Version 1 has no approximate curves.
         added = {"curve"} if self._version >= 2 else set()
+        if self._version >= 5:
+            added |= {"rowSchema", "columnSchema"}
         check_fields(item, where, {"name", "length"}, {"schema", "elementNames", "trainingRows"} | added)
         name = text_of(item["name"], where)
         length = integer_of(item["length"], where, 1)
@@ -502,6 +504,11 @@ class _Draws:
             raise SavedDrawsError("InvalidValue", f"{where} has groups and something else that describes its elements.")
         if "curve" in item and {"schema", "trainingRows"} & item.keys():
             raise SavedDrawsError("InvalidValue", f"{where} has a curve, and groups or training rows.")
+        sides = [item[side] for side in ("rowSchema", "columnSchema") if side in item]
+        if sides and ("elementNames" not in item or {"curve", "trainingRows"} & item.keys()):
+            raise SavedDrawsError(
+                "InvalidValue", f"{where} has the groups of a table, and does not name its cells alone."
+            )
         curve = _curve(item["curve"], where) if "curve" in item else None
         if "schema" in item:
             schema = item_at(self._schemas, item["schema"], where)
@@ -518,6 +525,8 @@ class _Draws:
                 text_of(text, where)
             if len(set(names)) != len(names):
                 raise SavedDrawsError("RepeatedKey", f"{where} repeats an element name.")
+            if sides:
+                self._check_table(sides, length, where)
             labels = _text_labels(names)
         else:
             # Nothing shows that the elements of two unlabeled dimensions match, so keep them apart.
@@ -525,6 +534,18 @@ class _Draws:
         if len(labels.values) != length:
             raise SavedDrawsError("DimensionMismatch", f"The number of labels of {where} is not its length.")
         return _labeled(name, labels)._replace(curve=curve)
+
+    def _check_table(self, sides: list[object], length: int, where: str) -> None:
+        """Check the groups of the rows and columns of a table. The names of the cells already have both keys."""
+        cells = 1
+        for side in sides:
+            keys = item_at(self._schemas, side, where).keys
+            if keys is None:
+                raise SavedDrawsError("InvalidReference", f"A schema of {where} has no groups.")
+            cells *= len(keys.values)
+        # If only one side has groups, the file does not hold the size of the other.
+        if cells == 0 or (length != cells if len(sides) == 2 else length % cells != 0):
+            raise SavedDrawsError("DimensionMismatch", f"The groups of {where} do not match its cells.")
 
     def _schema(self, item: Json, index: int) -> _Schema:
         """Read the column names and the group keys of a design schema. Nothing else in it is used."""

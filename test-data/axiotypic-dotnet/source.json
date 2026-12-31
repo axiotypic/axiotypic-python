@@ -1,6 +1,6 @@
 {
   "repository": "axiotypic/axiotypic-dotnet",
-  "commit": "cced69da943510a1b344ea2aedad98e4b9b15ac50d1b7d52a221ceac4ee4bf51",
+  "commit": "97dd20bde044974feae324591158a1dea297e6fda464e69ef90dedf7d4dee1c9",
   "files": [
     "bayesian/arviz-export/tests/files/expected.json",
     "bayesian/arviz-export/tests/files/bounded.axiotypic",
@@ -18,6 +18,7 @@
     "bayesian/arviz-export/tests/files/resampled.axiotypic",
     "bayesian/arviz-export/tests/files/scored.axiotypic",
     "bayesian/arviz-export/tests/files/shares.axiotypic",
+    "bayesian/arviz-export/tests/files/table.axiotypic",
     "bayesian/arviz-export/tests/files/tuned.axiotypic",
     "bayesian/arviz-export/tests/files/weighted.axiotypic",
     "bayesian/test/Axiotypic.Statistics.Bayesian.Tests/ReferenceValues/group_average.json",
