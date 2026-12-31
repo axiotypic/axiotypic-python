@@ -42,9 +42,11 @@ words:
   - biuf
   - capsys
   - covariate
+  - covariates
   - dagitty
   - datatree
   - ddof
+  - deterministics
   - dvectors
   - ebfmi
   - ecdf
@@ -55,6 +57,7 @@ words:
   - filterwarnings
   - finfo
   - fixturenames
+  - flatnonzero
   - frankbuckley
   - frombuffer
   - frozenset
@@ -62,6 +65,7 @@ words:
   - HALVINGS
   - halvings
   - Henckel
+  - HSGP
   - iinfo
   - intp
   - isel
@@ -69,9 +73,11 @@ words:
   - Liang
   - linalg
   - logaddexp
+  - logit
   - logp
   - logpdf
   - logpmf
+  - lstsq
   - Maathuis
   - matern
   - matplotlib
@@ -104,6 +110,7 @@ words:
   - Shen
   - Shpitser
   - slogdet
+  - subtensor
   - testpaths
   - timedelta
   - tobytes
