@@ -70,8 +70,11 @@ def new_group_log_likelihood(
     leave out a whole group at a time.
 
     The average is a sum over evenly spaced points around the peak of each group. The number of points grows until that
-    changes the logarithm by no more than 1e-6, and a shifted set of points agrees. The search finds one peak, so it can
-    miss another one that is far away.
+    changes the logarithm by no more than 1e-6, and a shifted set of points agrees.
+
+    The search finds one peak. It can miss another one that is far away, or a narrow one on the side of a wide one. The
+    score is then too low, and there is no error. A mixture is at risk if one part is about 20 times narrower than both
+    another part and the spread of the effects. The README says how to score one.
 
     A DataArray with the dimensions `chain` and `draw` can have them in any order. The result keeps their labels, so it
     fits the draws that it came from.
