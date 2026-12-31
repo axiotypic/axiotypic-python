@@ -102,7 +102,7 @@ def _read_format(data: bytearray) -> tuple[Json, str]:
     manifest = parse(data, "manifest")
     check_fields(manifest, "the manifest", {"trainingData", "content"})
     content = manifest["content"]
-    version = check_format(content, "axiotypic.posterior", newest=3)
+    version = check_format(content, "axiotypic.posterior", newest=5)
     training_data = manifest["trainingData"]
     if training_data not in ("none", "derived", "rows"):
         raise SavedDrawsError("UnknownType", "The value of trainingData is unknown.")
@@ -156,7 +156,7 @@ class _Schema(NamedTuple):
 
 
 class _Range(NamedTuple):
-    """The transform of a value, and its bounds if both ends are finite."""
+    """The transform of a value, and its bounds if it has any. One of them can be infinite."""
 
     transform: str
     lower: float | None = None
@@ -168,10 +168,13 @@ IDENTITY = _Range("identity")
 
 class _Parameter(NamedTuple):
     name: str
+    # The number of values, not of coordinates. Only proportions have more of them.
     length: int
     dimension: _Dimension | None
-    # One for each column, or one for all of them.
+    # One for each element, or one for all of them.
     ranges: list[_Range]
+    # How many sets of proportions there are, each with a total of one. It is 0 for anything else.
+    sets: int
 
 
 class _Variable(NamedTuple):
@@ -339,6 +342,7 @@ class _Draws:
     def _log_likelihoods(self, include: bool, row_counts: Mapping[str, int]) -> dict[str, _Likelihood]:
         likelihoods = {}
         seen = set()
+        kinds = ("probability", "density", "censored") if self._version >= 5 else ("probability", "density")
         for index, item in enumerate(items_of(self._content, "logLikelihoods")):
             where = f"logLikelihoods[{index}]"
             check_fields(item, where, {"name", "distribution", "kind", "length", "values"}, {"groups"})
@@ -347,7 +351,7 @@ class _Draws:
                 raise SavedDrawsError("RepeatedKey", "Two log likelihoods have the same name.")
             seen.add(name)
             distribution = text_of(item["distribution"], where)
-            if item["kind"] not in ("probability", "density"):
+            if item["kind"] not in kinds:
                 raise SavedDrawsError("UnknownType", f"The kind of likelihood in {where} is unknown.")
             length = integer_of(item["length"], where, 1, MAX_INT32)
             # Omitting a likelihood should not let incompatible observations through. Group totals have their
@@ -381,9 +385,12 @@ class _Draws:
         where = f"parameters[{index}]"
         # Version 1 has no bounds, and one transform for each parameter.
         added = {"lower", "upper"} if self._version >= 2 else set()
+        if self._version >= 4:
+            added.add("proportionGroups")
         check_fields(item, where, {"name", "length", "transform"}, {"dimension", "schema"} | added)
         ranges = self._ranges(item, where)
-        dimension = self._dimension_of(item, where)
+        sets = self._sets(item, ranges, where)
+        dimension = self._dimension_of(item, where, sets)
         # A model calculates the coefficients of a curve, and never samples them.
         if dimension and dimension.curve:
             raise SavedDrawsError("InvalidValue", f"The dimension of {where} holds the coefficients of a curve.")
@@ -392,35 +399,59 @@ class _Draws:
             if len(labels.values) != item["length"]:
                 raise SavedDrawsError("DimensionMismatch", f"{where} and its schema have different lengths.")
             dimension = _labeled(dimension.name if dimension else "coefficient", labels)
-        return _Parameter(text_of(item["name"], where), item["length"], dimension, ranges)
+        return _Parameter(text_of(item["name"], where), item["length"] + sets, dimension, ranges, sets)
+
+    def _sets(self, item: Json, ranges: list[_Range], where: str) -> int:
+        """Return the number of sets of proportions. A set with K of them has K - 1 coordinates."""
+        is_proportions = ranges[0].transform == "stickBreaking"
+        if "proportionGroups" in item:
+            keys = item_at(self._schemas, item["proportionGroups"], where).keys
+            if not is_proportions or keys is None or len(keys.values) == 0:
+                raise SavedDrawsError("InvalidReference", f"{where} needs proportions, and a schema with their groups.")
+            sets = len(keys.values)
+        else:
+            sets = 1 if is_proportions else 0
+        if is_proportions:
+            if "dimension" not in item or "schema" in item:
+                raise SavedDrawsError("InvalidValue", f"The proportions of {where} need a dimension and no design.")
+            if integer_of(item["length"], where, 1) % sets != 0:
+                raise SavedDrawsError("DimensionMismatch", f"The groups of {where} have different numbers of shares.")
+        return sets
 
     def _ranges(self, item: Json, where: str) -> list[_Range]:
-        """Return the range of each column, or one range for all of them."""
+        """Return the range of each element, or one range for all of them."""
         transform = item["transform"]
         bounds: Json = {key: item[key] for key in ("lower", "upper") if key in item}
         if self._version < 2 or not isinstance(transform, list):
             return [_range(transform, bounds, self._version, where)]
-        if "schema" not in item or len(transform) != item["length"]:
-            raise SavedDrawsError("InvalidValue", f"{where} needs one transform for each column of its schema.")
+        # Before version 5, only the columns of a design could have different transforms.
+        if (self._version < 5 and "schema" not in item) or not transform or len(transform) != item["length"]:
+            raise SavedDrawsError("InvalidValue", f"{where} needs one transform for each element.")
         if bounds:
-            raise SavedDrawsError("InvalidValue", f"The bounds of {where} belong to its columns.")
+            raise SavedDrawsError("InvalidValue", f"The bounds of {where} belong to its elements.")
         ranges = []
-        for column in transform:
-            if isinstance(column, dict):
-                check_fields(column, where, {"transform", "lower", "upper"})
-                ranges.append(_range(column["transform"], {key: column[key] for key in ("lower", "upper")}, 2, where))
+        for element in transform:
+            if isinstance(element, dict):
+                check_fields(element, where, {"transform"}, {"lower", "upper"})
+                bounds = {key: element[key] for key in ("lower", "upper") if key in element}
+                ranges.append(_range(element["transform"], bounds, self._version, where))
+                if not bounds:
+                    raise SavedDrawsError("InvalidValue", f"{where} needs only the name of a transform without bounds.")
             else:
-                ranges.append(_range(column, {}, 2, where))
+                ranges.append(_range(element, {}, self._version, where))
+        if any(item.transform == "stickBreaking" for item in ranges):
+            raise SavedDrawsError("UnknownType", f"The proportions of {where} have one transform together.")
         if all(item == ranges[0] for item in ranges):
-            raise SavedDrawsError("InvalidValue", f"The columns of {where} have one transform, so it is not a list.")
+            raise SavedDrawsError("InvalidValue", f"The elements of {where} have one transform, so it is not a list.")
         return ranges
 
     def _variable(self, item: Json, index: int, parameters: list[_Parameter]) -> _Variable:
         where = f"variables[{index}]"
         column = None
+        sets = 0
         if isinstance(item, dict) and "parameter" in item:
             check_fields(item, where, {"parameter", "values"}, {"coordinates"})
-            name, length, dimension, ranges = item_at(parameters, item["parameter"], where)
+            name, length, dimension, ranges, sets = item_at(parameters, item["parameter"], where)
             if ("coordinates" in item) != (ranges != [IDENTITY]):
                 raise SavedDrawsError("InvalidValue", f"{where} and its transform disagree on coordinates.")
         else:
@@ -439,11 +470,14 @@ class _Draws:
                 _require(part > 0, where, "numbers above 0")
             elif transform != "identity":
                 _require((part >= lower) & (part <= upper), where, f"numbers from {lower} to {upper}")
+        if sets:
+            totals = values.reshape(self._chains, self._draws, sets, -1).sum(axis=-1)
+            _require(np.abs(totals - 1) <= 1e-12, where, "proportions with a total of 1 in each group")
         return _Variable(name, dimension, values, column, "parameter" not in item)
 
-    def _dimension_of(self, item: Json, where: str) -> _Dimension | None:
-        """Return the dimension of an item, or None for a single value."""
-        length = integer_of(item["length"], where, 1)
+    def _dimension_of(self, item: Json, where: str, sets: int = 0) -> _Dimension | None:
+        """Return the dimension of an item, or None for a single value. Each set of proportions adds one value."""
+        length = integer_of(item["length"], where, 1) + sets
         if "dimension" in item:
             dimension = item_at(self._dimensions, item["dimension"], where)
             if dimension.length != length:
@@ -606,11 +640,20 @@ def _range(transform: object, bounds: Json, version: int, where: str) -> _Range:
         if not lower < upper:
             raise SavedDrawsError("InvalidValue", f"The upper bound of {where} is not above the lower one.")
         return _Range("scaledLogit", lower, upper)
-    if not isinstance(transform, str) or transform not in ("identity", "log", "logit"):
+    if transform in ("lowerLog", "upperLog") and version >= 5:
+        key = "lower" if transform == "lowerLog" else "upper"
+        if key not in bounds:
+            raise SavedDrawsError("MissingField", f"{where} has no {key}.")
+        if len(bounds) > 1:
+            raise SavedDrawsError("InvalidValue", f"The transform {transform} of {where} takes only {key}.")
+        bound = number_of(bounds[key], where)
+        return _Range("lowerLog", bound, math.inf) if key == "lower" else _Range("upperLog", -math.inf, bound)
+    known = ("identity", "log", "logit") if version < 4 else ("identity", "log", "logit", "stickBreaking")
+    if not isinstance(transform, str) or transform not in known:
         raise SavedDrawsError("UnknownType", f"The transform of {where} is unknown.")
     if bounds:
-        raise SavedDrawsError("InvalidValue", f"Only the transform scaledLogit of {where} takes bounds.")
-    return _Range(transform, 0, 1) if transform == "logit" else _Range(transform)
+        raise SavedDrawsError("InvalidValue", f"The transform {transform} of {where} takes no bounds.")
+    return _Range(transform, 0, 1) if transform in ("logit", "stickBreaking") else _Range(transform)
 
 
 def _curve(item: Json, where: str) -> Json | None:

@@ -64,6 +64,10 @@ print(az.compare({"pooled": pooled, "regression": regression}, var_name="y"))
 `var_name` chooses the response. Check that both fits use the same responses in the same order, because saved draws cannot
 show it. Look at the estimates of Pareto k before you rely on a score.
 
+If some measurements of a response are only known to be in a range, such as "above 40", the attribute `kind` of its log
+likelihood is `censored`. Each of those rows then has the log of a probability, and each exact row the log of a density.
+So also check that both fits have the same ranges.
+
 ## Score a new child or group
 
 Leaving out one row predicts another row of a group that the model already knows. To score a prediction for a group that
@@ -171,6 +175,9 @@ For weighted draws that did not begin with an import, call `Resample()` in .NET,
 **Labels.** Each dimension keeps its name. Its labels are the column names of a design, the group keys or the element
 names, or else the positions from 0. A group effect has the attribute `design_column`, the column that it multiplies.
 
+**Proportions.** A set of proportions has every share, also the last one, which the others determine. If each group has
+its own set, one dimension holds them all, with labels such as `A, speech` for the share `speech` of child `A`.
+
 **Approximate curves.** The coefficients of a curve have the attributes `curve_center`, `curve_half_width` and
 `curve_kernel`. With them you can calculate the curve at any input in its interval:
 
@@ -242,7 +249,7 @@ agrees within `1e-10` for the fit in the tests that has no such tie.
 
 ## Files that it reads
 
-It reads versions 1 to 3 of the format `axiotypic.posterior`, as
+It reads versions 1 to 5 of the format `axiotypic.posterior`, as
 [Rules for saved files](https://github.com/axiotypic/axiotypic-dotnet/blob/main/docs/saved-files.md) describes. A newer
 version of the format needs a newer version of this package.
 
