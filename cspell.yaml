@@ -37,7 +37,9 @@ words:
   - autocorrelations
   - axiotypic
   - backslashreplace
+  - betabinom
   - bfmi
+  - biuf
   - capsys
   - covariate
   - dagitty
@@ -45,9 +47,13 @@ words:
   - ddof
   - dropna
   - dtype
+  - dvectors
   - ebfmi
   - ecdf
+  - eigh
   - elpd
+  - errstate
+  - expit
   - filterwarnings
   - finfo
   - fixturenames
@@ -55,10 +61,19 @@ words:
   - frombuffer
   - frozenset
   - fstat
+  - HALVINGS
+  - halvings
   - Henckel
   - iinfo
+  - intp
+  - isel
   - keepdims
   - Liang
+  - linalg
+  - logaddexp
+  - logp
+  - logpdf
+  - logpmf
   - Maathuis
   - matern
   - matplotlib
@@ -66,6 +81,8 @@ words:
   - mcse
   - metafunc
   - mypy
+  - ndindex
+  - ndtr
   - networkx
   - newbyteorder
   - numba
@@ -82,18 +99,23 @@ words:
   - pythonpath
   - rankdata
   - repr
+  - retstep
   - rhat
   - rtol
+  - setdiff
   - sharedvalue
   - Shen
   - Shpitser
+  - slogdet
   - SPSS
   - statsmodels
   - testpaths
   - timedelta
   - tobytes
+  - Trefethen
   - unsmoothed
   - Vander
   - venv
   - Weele
+  - Weideman
   - xarray
