@@ -104,6 +104,48 @@ def test_labels_survive_without_rows():
         assert polars[name].dtype == pl.Enum(levels)
 
 
+def test_the_label_of_a_missing_answer_is_not_a_category(typed):
+    # It would count as 0, although the second answer is missing for that reason.
+    assert typed.labels["often"][None] == "Not asked"
+    counts = typed.replace_codes("often").to_pandas()["often"].value_counts(sort=False)
+    assert counts.to_dict() == {"Always": 1, "Often": 0, "Never": 1, "Rarely": 0}
+
+
+def test_times_keep_their_seventh_decimal_place():
+    precise = read_arrow(FILES / "precise.arrow")
+    assert {name: list(codes) for name, codes in precise.labels.items()} == {
+        "start": ["2024-02-29T09:30:00.1234567Z", "2024-02-29T09:30:00.1234568Z"],
+        "arrival": ["2024-02-29T11:30:00.1234567+02:00", "2024-02-29T11:30:00.1234568+02:00"],
+        "epoch": ["1969-12-31T23:59:59.9999999", "1970-01-01T00:00:00.0000001"],
+        "whole": [LEAP_DAY, "2024-02-29T09:30:00.0000001Z", NEXT_DAY],
+    }
+    labeled = precise.replace_codes(*precise.labels)
+    for name in precise.labels:
+        assert labeled.to_polars()[name].to_list() == ["First", None, "Second"]
+        assert pandas_values(labeled.to_pandas()[name]) == ["First", None, "Second"]
+    assert labeled.to_polars()["whole"].dtype == pl.Enum(["First", "Between", "Second"])
+    # The first and last rows of each other column are 100 or 200 nanoseconds apart in the data too.
+    pandas, polars = precise.to_pandas(), precise.to_polars()
+    for name, apart in {"start": 100, "arrival": 100, "epoch": 200}.items():
+        assert (pandas[name][2] - pandas[name][0]).value == apart
+        assert (polars[name][2:3].to_physical() - polars[name][:1].to_physical()).item() == apart
+
+
+def test_a_time_needs_its_own_label():
+    # One tick from the label is another time.
+    labels = json.dumps({"l": 2, "v": {"First": "2024-02-29T09:30:00.0000001Z", "Second": "2024-03-01T09:30:00Z"}})
+    with pytest.raises(ValueError, match=r"^Column 'start' has a value with no label\.$"):
+        LabeledFrame(with_metadata("start", axiotypic_labels_v1=labels)).replace_codes("start")
+
+
+def test_a_date_that_python_cannot_hold_is_not_in_the_error():
+    labels = {"axiotypic.labels.v1": '{"l":1,"v":{"Leap day":"2024-02-29"}}'}
+    column = pa.array([2147483647], pa.int32()).cast(pa.date32())
+    frame = LabeledFrame(pa.table([column], pa.schema([pa.field("visit", pa.date32(), metadata=labels)])))
+    with pytest.raises(ValueError, match=r"^Column 'visit' has a value with no label\.$"):
+        frame.replace_codes("visit")
+
+
 def test_replace_codes_leaves_the_rest_alone(typed):
     replaced = typed.replace_codes("often")
     assert list(replaced.labels) == [name for name in LABELS if name != "often"]
@@ -222,7 +264,7 @@ def test_labels_of_the_whole_frame_are_refused():
         ("amount", '{"d":"na_decimal","l":1,"v":{"Other":"Secret"}}'),
         ("visit", '{"d":"na_date","l":1,"v":{"Other":"Secret"}}'),
         ("start", '{"d":"na_datetime","l":1,"v":{"Other":"Secret"}}'),
-        ("start", '{"d":"na_datetime","l":1,"v":{"Secret":"2024-02-29T09:30:00.1234567Z"}}'),
+        ("start", '{"d":"na_datetime","l":1,"v":{"Secret":"2024-02-29T09:30:00.12345678Z"}}'),
     ],
     ids=[
         "not JSON",
@@ -313,7 +355,7 @@ def test_a_missing_file_is_not_a_damaged_one(tmp_path):
         read_arrow(tmp_path / "absent.arrow")
 
 
-@pytest.mark.parametrize("file", ["survey", "typed"])
+@pytest.mark.parametrize("file", ["survey", "typed", "precise"])
 def test_a_damaged_file_gives_a_frame_or_a_safe_error(file, tmp_path):
     data = (FILES / f"{file}.arrow").read_bytes()
     frame = read_arrow(FILES / f"{file}.arrow")
@@ -341,7 +383,7 @@ def test_a_damaged_file_gives_a_frame_or_a_safe_error(file, tmp_path):
 
 
 def test_reading_needs_neither_pandas_nor_polars():
-    # Without pandas, Python cannot hold a time in nanoseconds. The message of pyarrow would contain the time.
+    # Without pandas, pyarrow cannot give a time in nanoseconds, and its message would contain the time.
     code = """
 import sys
 
@@ -356,6 +398,7 @@ from axiotypic.data_frames import LabeledFrame, read_arrow
 
 survey = read_arrow(sys.argv[1]).replace_codes("satisfaction")
 print(survey.table["satisfaction"][0])
+print(read_arrow(sys.argv[2]).replace_codes("start").table["start"].to_pylist())
 labels = {"axiotypic.labels.v1": '{"l":1,"v":{"Start":"2024-02-29T09:30:00"}}'}
 field = pa.field("start", pa.timestamp("ns"), metadata=labels)
 table = pa.table([pa.array([1709199000123456789], field.type)], pa.schema([field]))
@@ -364,7 +407,11 @@ try:
 except ValueError as error:
     print(error)
 """
-    command = [sys.executable, "-c", code, FILES / "survey.arrow"]
+    command = [sys.executable, "-c", code, FILES / "survey.arrow", FILES / "precise.arrow"]
     result = subprocess.run(command, capture_output=True, text=True, check=False)
     assert result.stderr == ""
-    assert result.stdout.splitlines() == ["Very poor", "Column 'start' has a value with no label."]
+    assert result.stdout.splitlines() == [
+        "Very poor",
+        "['First', None, 'Second']",
+        "Column 'start' has a value with no label.",
+    ]

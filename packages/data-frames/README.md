@@ -55,9 +55,9 @@ Refused       0
 Name: count, dtype: int64
 ```
 
-Each column becomes a `category` in pandas and an `Enum` in Polars. It has every label in the order from .NET, even one
-that no row has. pandas treats the order as a ranking only if the column was an ordered category in .NET. For another
-column, call `.cat.as_ordered()` if its labels are a ranking.
+Each column becomes a `category` in pandas and an `Enum` in Polars. It has the label of every value in the order from
+.NET, even one that no row has. pandas treats the order as a ranking only if the column was an ordered category in .NET.
+For another column, call `.cat.as_ordered()` if its labels are a ranking.
 
 If a value has no label, `replace_codes` stops with an error. This happens if a column labels only some of its values,
 such as the two ends of a scale. Keep the codes of that column.
@@ -77,7 +77,8 @@ Refused       1
 Name: count, dtype: int64
 ```
 
-- If .NET has a label for a missing answer, it is in `labels` with the code `None`.
+- If .NET has a label for a missing answer, such as "Not asked", it is in `labels` with the code `None`. `replace_codes`
+  does not make it a category. A count would show 0 for it, although answers are missing for that reason.
 - Blank text is not a missing answer. SPSS makes no difference between the two, so its gaps in text can arrive as blank
   text.
 
@@ -93,6 +94,9 @@ Name: count, dtype: int64
 | Date with a time | `datetime64`, with its time zone | `Datetime`, with its time zone |
 | Category of text | `category` | `Enum` |
 | Category of anything else | `category` | The values alone. Polars has no such category, so it loses the order and any category that no row has. |
+
+pandas and Polars keep all seven decimal places of a time. In `labels`, a time that uses the seventh is text, because a
+`datetime` in Python has six.
 
 The formulas of statsmodels cannot use `Int32` or `boolean`. Drop the gaps and change the type first, such as with
 `answers.dropna(subset=["age"]).astype({"age": "int64"})`.

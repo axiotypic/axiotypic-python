@@ -23,12 +23,17 @@ if TYPE_CHECKING:
 LABELS = b"axiotypic.labels.v1"
 ANY_LABELS = b"axiotypic.labels"
 
+# A time in .NET has seven decimal places, and one in Python has six. This finds what Python would drop.
+DROPPED = re.compile(r"\.\d{6}(\d+)")
+NANOSECONDS = {"s": 10**9, "ms": 10**6, "us": 10**3, "ns": 1}
+
 
 class LabeledFrame:
     """A data frame from .NET, with a label for each code.
 
     `table` holds the data as a pyarrow table. `labels` holds the labels of each column that has some, by code and in
-    the order that .NET gave them. A label for a missing answer has the code `None`.
+    the order that .NET gave them. A label for a missing answer has the code `None`. The code of a time is a `datetime`.
+    If the time has a seventh decimal place, which Python cannot hold, the code is its text.
 
     To read a file, call `read_arrow`. To read an Arrow stream, pass the table that pyarrow reads from it.
     """
@@ -53,7 +58,8 @@ class LabeledFrame:
     def replace_codes(self, *columns: str) -> "LabeledFrame":
         """Return a frame in which these columns hold labels in place of codes.
 
-        Each becomes a category with every label in its order, even one that no row has. A missing answer stays missing.
+        Each becomes a category with the label of every value in its order, even one that no row has. A missing answer
+        stays missing. Its label is not a category, because a count would show 0 for it.
         """
         table = self.table
         for name in columns:
@@ -65,11 +71,17 @@ class LabeledFrame:
             ordered = is_category and column.type.ordered
             if not is_category:
                 column = column.dictionary_encode()
-            try:
-                codes = column.dictionary.to_pylist()
-            except ValueError:
-                # A time that Python cannot hold, so it has no label. The message of pyarrow would contain it.
-                codes = [None]
+            if pa.types.is_timestamp(column.dictionary.type):
+                labels = {_nanoseconds(code): label for code, label in labels.items()}
+                scale = NANOSECONDS[column.dictionary.type.unit]
+                counts = column.dictionary.cast(pa.int64()).to_pylist()
+                codes = [count if count is None else count * scale for count in counts]
+            else:
+                try:
+                    codes = column.dictionary.to_pylist()
+                except (ArithmeticError, ValueError):
+                    # A damaged date or decimal number has no label. The message of pyarrow can contain it.
+                    codes = [None]
             if not labels.keys() >= set(codes):
                 raise ValueError(f"Column {name!r} has a value with no label.")
             levels = codes if is_category else list(labels)
@@ -189,9 +201,19 @@ def _read_codes(codes: list[Any], kind: pa.DataType) -> list[Any]:
     return result
 
 
-def _read_time(code: str | int) -> datetime:
+def _read_time(code: str | int) -> datetime | str:
     if isinstance(code, int):  # DateTime64 counts milliseconds.
         return datetime(1970, 1, 1, tzinfo=UTC) + timedelta(milliseconds=code)
-    if re.search(r"\.\d{7}", code):
-        raise ValueError("Python would drop the seventh decimal place.")
-    return datetime.fromisoformat(code)
+    time = datetime.fromisoformat(code)
+    dropped = DROPPED.search(code)
+    if dropped and len(dropped[1]) > 1:
+        raise ValueError("A time in .NET has no more than seven decimal places.")
+    return code if dropped and dropped[1] != "0" else time
+
+
+def _nanoseconds(code: datetime | str) -> int:
+    """Count the time since 1970, to compare times that Python cannot hold."""
+    dropped = DROPPED.search(code) if isinstance(code, str) else None
+    time = datetime.fromisoformat(code) if isinstance(code, str) else code
+    since = time - datetime(1970, 1, 1, tzinfo=UTC if time.tzinfo else None)
+    return since // timedelta(microseconds=1) * 1000 + (int(dropped[1]) * 100 if dropped else 0)

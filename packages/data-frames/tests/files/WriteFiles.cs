@@ -57,6 +57,22 @@ ReadOnlyDataFrame typed =
 Write("typed", typed);
 Write("empty", typed.TakeRows([]));
 
+// .NET counts time in ticks of 100 nanoseconds. In each column, the times or labels differ by one or two of them.
+var ticks = leapDay.AddTicks(1234567);
+var epoch = new DateTime(1970, 1, 1);
+Write("precise",
+[
+    new ReadOnlySeries<NaValue<DateTime>>([ticks, default, ticks.AddTicks(1)], "start", null,
+        [new(ticks, "First"), new(ticks.AddTicks(1), "Second")]),
+    new ReadOnlySeries<NaValue<DateTimeOffset>>([Abroad(ticks), default, Abroad(ticks.AddTicks(1))], "arrival", null,
+        [new(Abroad(ticks), "First"), new(Abroad(ticks.AddTicks(1)), "Second")]),
+    new ReadOnlySeries<NaValue<DateTime>>([epoch.AddTicks(-1), default, epoch.AddTicks(1)], "epoch", null,
+        [new(epoch.AddTicks(-1), "First"), new(epoch.AddTicks(1), "Second")]),
+    // No row has the label with a seventh decimal place, so .NET writes this column in microseconds.
+    new ReadOnlySeries<NaValue<DateTime>>([leapDay, default, later], "whole", null,
+        [new(leapDay, "First"), new(leapDay.AddTicks(1), "Between"), new(later, "Second")]),
+]);
+
 static DateTimeOffset Abroad(DateTime time) => new DateTimeOffset(time).ToOffset(TimeSpan.FromHours(2));
 
 static void Write(string name, ReadOnlyDataFrame frame)
