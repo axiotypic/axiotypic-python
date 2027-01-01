@@ -4,6 +4,8 @@ updates:
     directory: /
     schedule:
       interval: monthly
+    # A minimum version states what the packages need. Raise it only when the code needs a newer release.
+    versioning-strategy: increase-if-necessary
     commit-message:
       prefix: build
     groups:
