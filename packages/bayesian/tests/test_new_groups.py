@@ -1,6 +1,7 @@
 """Compare the scores of new groups with exact answers, dense grids and the cases that the .NET tests use."""
 
 import json
+from functools import partial
 
 import arviz as az
 import numpy as np
@@ -186,6 +187,27 @@ def test_a_ripple_that_fits_the_steps_is_not_missed(direction, waves):
     grid, step = np.linspace(-9, 9, 100_001, retstep=True)
     exact = special.logsumexp(ripple(np.linalg.norm(direction) * grid, waves) + stats.norm.logpdf(grid), b=step)
     assert score_with_ripple(direction, waves) == pytest.approx(exact, rel=0, abs=1e-7)
+
+
+@pytest.mark.parametrize("narrow", [0.05, 0.01, 0.0001])
+def test_the_parts_of_a_mixture_can_be_scored_one_at_a_time(narrow):
+    # The README gives this for a mixture with a part so narrow that one call for the whole mixture can miss it.
+    rng = np.random.default_rng(20261231)
+    y, scale, share = rng.normal(0, 1.5, 20), draws(rng, 0.8, 1.2), draws(rng, 0.1, 0.9)
+    parts, exact = [], []
+    for width in (narrow, 1):
+        inputs = {
+            "y": y,
+            "x": np.zeros(20),
+            "mean": np.zeros((CHAINS, DRAWS)),
+            "noise": np.full((CHAINS, DRAWS), width),
+        }
+        parts.append(new_group_log_likelihood(partial(normal, slope=0), np.arange(20), [scale], inputs))
+        exact.append(stats.norm.logpdf(y, 0, np.hypot(scale, width)[..., None]))
+    share = xr.DataArray(share, dims=("chain", "draw"))
+    scores = np.logaddexp(np.log(share) + parts[0], np.log1p(-share) + parts[1])
+    share = share.values[..., None]
+    assert np.allclose(scores, np.logaddexp(np.log(share) + exact[0], np.log1p(-share) + exact[1]), rtol=0, atol=1e-9)
 
 
 def test_a_ripple_that_needs_too_many_points_is_an_error():

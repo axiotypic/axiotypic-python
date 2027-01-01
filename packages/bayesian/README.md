@@ -128,9 +128,10 @@ with the log likelihoods that PyMC calculates.
   a mean, add it inside the function. For three or more effects, refit the model without each group or fold.
 - **Accuracy.** The average is a sum over evenly spaced points around the peak. The number of points grows until that
   changes the logarithm by no more than 1e-6, and a shifted set of points agrees. If it does not settle, the call
-  raises an `ArithmeticError` and returns nothing. A likelihood with a jump does this, and so does one with a very narrow
-  peak on top of a wide one.
-- **Its limit.** It looks for one peak, so it can miss a second one that is far away.
+  raises an `ArithmeticError` and returns nothing. A likelihood with a jump does this, and one with a very narrow peak on
+  top of a wide one can.
+- **Its limit.** It looks for one peak. It can miss a second one that is far away, or a narrow one on the side of a wide
+  one. The score is then too low, and there is no error. See [the models at risk](#mixtures-with-a-narrow-part).
 - **Time.** At each draw, it calculates each row about 60 times for one effect and about 1,100 times for two. A
   beta-binomial model with 100 rows and 1,000 draws took about 1 second for one effect and 15 for two, on one processor
   core. To save time, score every fifth draw, for example.
@@ -140,6 +141,25 @@ with the log likelihoods that PyMC calculates.
 
 An average over a few simulated effects can be far too low, because it can miss the values that fit a group well. That
 can also cause high estimates of Pareto k.
+
+### Mixtures with a narrow part
+
+A mixture can have a narrow part for most responses and a wide part for outliers. Its likelihood then has a narrow peak
+on a wide one, and `new_group_log_likelihood` can miss the narrow one. In tests with normal parts, some scores were
+wrong when the standard deviation of the narrow part was about 20 times smaller than those of the wide part and the
+effect. At 100 times smaller, more than half were wrong for groups of one row. With two effects, some calls raised an
+error and others gave a wrong score. A Student-t likelihood, which also allows outliers, gave correct scores in similar
+tests with one effect.
+
+If each group has one row, score each part by itself. Then add the averages, where `share` is the share of the narrow
+part:
+
+```text
+np.logaddexp(np.log(share) + narrow_scores, np.log1p(-share) + wide_scores)
+```
+
+That is wrong for groups with more rows, because each row can come from either part. Compare some of those scores with a
+sum over a much finer grid, or refit the model without each group or fold.
 
 ## Compare predictions with observations
 
