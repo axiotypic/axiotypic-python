@@ -20,7 +20,7 @@ dependencies = ["numpy>=2.1", "xarray>=2025.9.1"]
 
 [project.optional-dependencies]
 arviz = ["arviz>=1.4"]
-netcdf = ["h5netcdf[h5py]>=1.8"]
+netcdf = ["h5netcdf[h5py]>=1.9.0"]
 
 [project.urls]
 Repository = "https://github.com/axiotypic/axiotypic-python"
