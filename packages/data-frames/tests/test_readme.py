@@ -8,7 +8,7 @@ README = Path(__file__).parents[1] / "README.md"
 
 
 def test_the_examples_print_what_the_readme_says(capsys, monkeypatch, tmp_path):
-    shutil.copy(Path(__file__).parent / "files" / "survey.arrow", tmp_path)
+    shutil.copy(Path(__file__).parents[3] / "test-data" / "axiotypic-dotnet" / "numerics" / "survey.arrow", tmp_path)
     monkeypatch.chdir(tmp_path)
     text = README.read_text(encoding="utf-8")
     names = {}
