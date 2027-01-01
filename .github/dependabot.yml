@@ -4,8 +4,10 @@ updates:
     directory: /
     schedule:
       interval: monthly
-    # A minimum version states what the packages need. Raise it only when the code needs a newer release.
-    versioning-strategy: increase-if-necessary
+    # A minimum version states what the packages need, so Dependabot updates only uv.lock. For uv, GitHub ignores
+    # increase-if-necessary: https://github.com/dependabot/dependabot-core/issues/16112. Dependabot also cannot see the
+    # locked version of h5netcdf[h5py], so update that with `uv lock --upgrade-package h5netcdf`.
+    versioning-strategy: lockfile-only
     commit-message:
       prefix: build
     groups:
